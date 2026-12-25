@@ -1,0 +1,43 @@
+schema_version: 1
+
+product:
+  id: reusable-smoke
+  name: Reusable Smoke
+  publisher: HouByte
+
+version:
+  file: tests/fixtures/reusable-product/version.json
+  path: version
+
+channels:
+  - id: stable
+    default: true
+
+release_source:
+  type: github
+  repository: HouByte/installer
+  tag_prefix: v
+
+targets:
+  - id: linux-amd64
+    os: linux
+    arch: amd64
+    component: app
+    channels: [stable]
+    build:
+      runner: ubuntu-24.04
+      toolchains: [go@1.24.x]
+      steps:
+        - name: Build fixture
+          command: ["sh", "tests/fixtures/reusable-product/scripts/build.sh"]
+      outputs:
+        - from: tests/fixtures/reusable-product/build/app
+          to: payload/app
+    package:
+      format: tar.gz
+      entry: app
+      artifact: reusable-smoke-${version}-linux-amd64.tar.gz
+    install:
+      root: ~/.local/share/reusable-smoke
+      entry: app
+      data_dir: ~/.config/reusable-smoke

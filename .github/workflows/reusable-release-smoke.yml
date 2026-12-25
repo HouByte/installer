@@ -1,0 +1,21 @@
+name: Reusable release smoke
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/reusable-release.yml
+      - .github/workflows/reusable-release-smoke.yml
+      - tests/fixtures/reusable-product/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    uses: ./.github/workflows/reusable-release.yml
+    with:
+      manifest: tests/fixtures/reusable-product/release/product.yaml
+      installer-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      dist: reusable-release-dist
+      channel: stable
