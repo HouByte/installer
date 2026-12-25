@@ -21,6 +21,39 @@
 
 当前 Flanker 项目自身也还没有接入应用内 updater；它现有的发布脚本和内置安装器仍按迁移期资产处理。
 
+## 职责划分：应用自己实现什么
+
+### 应用仓库自己实现
+
+以下内容属于 Flanker 业务和产品环境，共享安装器不应替应用决定：
+
+- **更新入口和交互**：检查更新按钮/自动检查策略、更新说明、下载进度、错误提示、保存工作和重启确认。
+- **应用内 updater 适配层**：找到并启动 helper、读取 helper 的 NDJSON 事件、把进度转发为 Wails events、读取启动后的 `update-result.json`。
+- **正常退出编排**：在确认更新后停止接收新操作，调用已有 `App.shutdown` / `core.Shutdown`，并在退出前确保 helper 已启动并持久运行。
+- **helper 与清单分发**：把对应平台的 `installer` helper 和离线可用的 `release/product.yaml` 放进应用安装包/资源目录，并复制到安装目录之外再执行。
+- **产品生命周期细节**：Flanker 数据库迁移、schema 兼容性检查、Todo/Connector/后台任务的有序停止、重启恢复。
+- **产品专属测试**：安装、覆盖更新、保存后重启、更新失败回滚、Windows 文件锁、产品冒烟测试。
+- **签名与发布凭据**：macOS Developer ID/公证、Windows 签名证书、GitHub Release 写权限。
+
+### 应用只使用、不自己实现
+
+以下由统一安装器和发布平台提供，Flanker 只调用：
+
+- 产品清单 Schema 和语义校验。
+- 构建矩阵、规范化打包、`RELEASE.json`、`SHA256SUMS`、更新 Feed。
+- 从 GitHub Release 发现版本、下载归档、SHA-256 校验。
+- 安全解包、版本缓存、暂存替换、journal 恢复、回滚、修复和卸载。
+- 可复用发布工作流和对发布产物的校验。
+
+### 共享平台提供、但当前仍待实现
+
+下面这些是 helper 协议的一部分，完成前 Flanker 不能展示真实下载进度或实现“更新已准备好”：
+
+- `prepare` / 预下载并校验，返回准备好的 release 元数据。
+- `update.progress` 等 NDJSON 进度事件回调。
+- `--wait-pid`、超时中止、`--relaunch` 和 `update-result.json` 写入。
+- 平台签名强制校验和 Windows Restart Manager 兜底。
+
 ## Flanker 已有的退出基础
 
 Flanker 桌面端已经具备正常关闭的基础：
