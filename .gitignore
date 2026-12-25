@@ -1,0 +1,38 @@
+# Local design drafts are intentionally not committed.
+docs/drafts/
+
+# Build output and release staging
+dist/
+release-dist/
+bin/
+build/
+*.test
+*.out
+coverage.out
+coverage/
+
+# Local installer state and fixture output
+.installer/
+tmp/
+*.tmp
+
+# Go workspace files
+go.work
+go.work.sum
+
+# Environment, credentials, and keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/

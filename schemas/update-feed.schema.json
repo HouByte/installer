@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/HouByte/installer/main/schemas/update-feed.schema.json",
+  "title": "Installer update feed",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "product_id", "channel", "generated_at", "releases"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "channel": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "releases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/release" }
+    }
+  },
+  "definitions": {
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "released_at", "targets"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "released_at": { "type": "string", "minLength": 1 },
+        "notes": { "type": "string" },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/target" }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_id", "os", "arch", "url", "sha256", "size"],
+      "properties": {
+        "target_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+        "os": { "enum": ["darwin", "windows", "linux"] },
+        "arch": { "enum": ["amd64", "arm64", "universal"] },
+        "url": { "type": "string", "pattern": "^https://" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 1 },
+        "min_installer_version": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

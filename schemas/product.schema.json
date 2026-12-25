@@ -1,0 +1,175 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/HouByte/installer/main/schemas/product.schema.json",
+  "title": "Installer product manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "product", "version", "channels", "targets"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "product": { "$ref": "#/definitions/product" },
+    "version": { "$ref": "#/definitions/versionSource" },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/channel" }
+    },
+    "release_source": { "$ref": "#/definitions/releaseSource" },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/target" }
+    }
+  },
+  "definitions": {
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "publisher"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "publisher": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]+$" },
+        "homepage": { "type": "string", "pattern": "^https://" }
+      }
+    },
+    "versionSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "env": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" }
+      },
+      "oneOf": [
+        { "required": ["file", "path"] },
+        { "required": ["env"] }
+      ]
+    },
+    "releaseSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+        "tag_prefix": { "type": "string" }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "default": { "type": "boolean", "default": false },
+        "prerelease": { "type": "boolean", "default": false }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "os", "arch", "component", "channels", "build", "package", "install"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+        "os": { "enum": ["darwin", "windows", "linux"] },
+        "arch": { "enum": ["amd64", "arm64", "universal"] },
+        "component": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+        "channels": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "build": { "$ref": "#/definitions/build" },
+        "package": { "$ref": "#/definitions/package" },
+        "install": { "$ref": "#/definitions/install" },
+        "signing": { "$ref": "#/definitions/signing" }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runner", "steps", "outputs"],
+      "properties": {
+        "runner": { "type": "string", "minLength": 1 },
+        "toolchains": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/command" }
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/output" }
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "working_directory": { "type": "string", "minLength": 1 },
+        "env": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "pattern": "^payload/.+" }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "entry", "artifact"],
+      "properties": {
+        "format": { "enum": ["zip", "tar.gz"] },
+        "entry": { "type": "string", "minLength": 1 },
+        "artifact": { "type": "string", "minLength": 1, "pattern": "\\$\\{version\\}" }
+      }
+    },
+    "install": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root", "entry", "data_dir"],
+      "properties": {
+        "root": { "type": "string", "minLength": 1 },
+        "entry": { "type": "string", "minLength": 1 },
+        "data_dir": { "type": "string", "minLength": 1 }
+      }
+    },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required"],
+      "properties": {
+        "required": { "type": "boolean" },
+        "commands": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/command" }
+        }
+      }
+    }
+  }
+}

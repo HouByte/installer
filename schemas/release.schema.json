@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/HouByte/installer/main/schemas/release.schema.json",
+  "title": "Installer release metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "product_id",
+    "target_id",
+    "component",
+    "version",
+    "os",
+    "arch",
+    "package",
+    "entrypoint",
+    "commit",
+    "built_at",
+    "signing"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "target_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "component": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "os": { "enum": ["darwin", "windows", "linux"] },
+    "arch": { "enum": ["amd64", "arm64", "universal"] },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "format", "sha256", "size"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" },
+        "format": { "enum": ["zip", "tar.gz"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "entrypoint": { "type": "string", "pattern": "^payload/.+" },
+    "commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha", "short", "date"],
+      "properties": {
+        "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "short": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+        "date": { "type": "string", "minLength": 1 }
+      }
+    },
+    "built_at": { "type": "string", "minLength": 1 },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "go_version": { "type": "string" },
+        "node_version": { "type": "string" }
+      }
+    },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "verified"],
+      "properties": {
+        "required": { "type": "boolean" },
+        "verified": { "type": "boolean" }
+      }
+    }
+  }
+}

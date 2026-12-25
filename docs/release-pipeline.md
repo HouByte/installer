@@ -1,0 +1,65 @@
+# CI 与发布流程
+
+## 本仓库 CI
+
+`.github/workflows/ci.yml` 在 pull request 和 push 上执行：
+
+- JSON Schema 文件语法检查
+- Go 格式、vet、测试和 race 测试
+- 产品清单严格加载与语义校验
+- CLI 构建
+- 使用临时目录验证安装、升级、修复、回滚、卸载事务
+- 秘密扫描与仓库卫生检查
+
+## 可复用工作流
+
+`.github/workflows/reusable-release.yml` 设计为产品仓库的薄入口，流程如下：
+
+```text
+读取 product.yaml
+  → 生成目标矩阵
+  → 每个目标在对应 runner 上执行 manifest.build.steps
+  → 复制 build.outputs 到 payload/
+  → 生成规范化归档
+  → 写入 RELEASE.json / SHA256SUMS
+  → 上传目标产物（签名由产品环境负责）
+  → 汇总并 verify
+  → 有 release_source（当前为 GitHub）或 base URL 时生成 update-<channel>.json
+  → 都没有时执行 release seal
+  → 重新 verify
+```
+
+工作流本身不保存任何产品凭据，也不默认发布 GitHub Release。默认的复用工作流只请求 `contents: read`，在共享 runner 上完成构建、打包、封存和校验；需要签名凭据的步骤放在产品仓库自己的受控环境中。当前内置发布来源为 GitHub Releases，后续来源通过 provider 扩展。产品仓库的调用入口负责：
+
+1. 调用复用工作流，传入 `manifest` 路径。
+2. 在受控环境执行产品签名 / 公证，把已签名产物交给共享校验步骤。
+3. 使用产品仓库自己的 `GITHUB_TOKEN` 或发布权限创建 GitHub Release，并上传各目标归档和 `update-<channel>.json`。这样安装器 `--latest` 可以直接从 GitHub 发现新版本。
+
+这样共享的是流程和引擎，不是产品发布权限。
+
+## Flanker 接入路径
+
+第一阶段产品仓库只增加：
+
+```text
+.github/workflows/release.yml   调用 HouByte/installer 的复用工作流
+products/flanker/product.yaml   Flanker 的产品清单
+```
+
+Flanker 现有 `scripts/package-release.sh` 暂时作为 `build.steps` 的适配入口使用。等清单稳定后，可以把具体打包脚本的能力迁入通用发布引擎，Flanker 仓库只保留构建、签名和产品冒烟测试。
+
+第一阶段验证矩阵：
+
+- macOS universal：Wails `.app` 构建、签名/公证（由 Flanker 环境完成）、产物校验和启动冒烟。
+- Windows amd64：Wails 可执行文件构建、Authenticode 签名（由 Flanker 环境完成）、启动冒烟。
+- Linux amd64：Flanker server 构建、服务和备份/恢复冒烟。
+
+真正涉及系统级目录、卸载注册表和驱动服务的测试，不在普通 GitHub runner 上直接改宿主环境，而是放进临时目录或受控虚拟机。
+
+## 发布失败处理
+
+- 清单或 Schema 校验失败：不启动构建。
+- 任一目标构建或校验失败：默认不发布 Release。
+- 哈希或元数据不一致：失败关闭，不覆盖旧 Feed。
+- 产物上传失败：保留已成功目标供排查，不生成最终 Feed。
+- 发布后校验：核对 Release 附件名、大小、SHA-256 和 Feed 中的 URL。

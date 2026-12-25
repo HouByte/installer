@@ -1,0 +1,195 @@
+name: Reusable release build
+
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        description: Product manifest path relative to the caller repository root
+        required: true
+        type: string
+      installer-ref:
+        description: Git ref of HouByte/installer to use
+        required: false
+        type: string
+        default: main
+      version:
+        description: Optional product version override
+        required: false
+        type: string
+        default: ""
+      dist:
+        description: Release output directory in the caller workspace
+        required: false
+        type: string
+        default: release-dist
+      channel:
+        description: Update channel used when base-url is provided
+        required: false
+        type: string
+        default: ""
+      base-url:
+        description: HTTPS base URL for the update feed; may contain ${version}
+        required: false
+        type: string
+        default: ""
+      min-installer-version:
+        description: Minimum installer version advertised in the update feed
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.manifest }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: product
+      - uses: actions/checkout@v4
+        with:
+          repository: HouByte/installer
+          ref: ${{ inputs.installer-ref }}
+          path: .installer
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .installer/go.mod
+          cache: true
+          cache-dependency-path: .installer/go.sum
+      - name: Derive matrix from product manifest
+        id: matrix
+        env:
+          INPUT_MANIFEST: ${{ inputs.manifest }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          args=(
+            release matrix
+            --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
+            --root "$GITHUB_WORKSPACE/product"
+            --github-output
+          )
+          if [ -n "$INPUT_VERSION" ]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer "${args[@]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.id }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: product
+      - uses: actions/checkout@v4
+        with:
+          repository: HouByte/installer
+          ref: ${{ inputs.installer-ref }}
+          path: .installer
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go_version || '1.24.x' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node_version || '24' }}
+      - name: Build target artifact
+        env:
+          INPUT_MANIFEST: ${{ inputs.manifest }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DIST: ${{ inputs.dist }}
+          TARGET_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          args=(
+            release build
+            --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
+            --root "$GITHUB_WORKSPACE/product"
+            --target "$TARGET_ID"
+            --dist "$GITHUB_WORKSPACE/$INPUT_DIST"
+          )
+          if [ -n "$INPUT_VERSION" ]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer "${args[@]}"
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.id }}
+          path: ${{ inputs.dist }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  finalize:
+    name: Finalize release tree
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: product
+      - uses: actions/checkout@v4
+        with:
+          repository: HouByte/installer
+          ref: ${{ inputs.installer-ref }}
+          path: .installer
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .installer/go.mod
+          cache: true
+          cache-dependency-path: .installer/go.sum
+      - name: Download target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: ${{ inputs.dist }}
+          merge-multiple: true
+      - name: Seal or finalize
+        env:
+          INPUT_MANIFEST: ${{ inputs.manifest }}
+          INPUT_DIST: ${{ inputs.dist }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_BASE_URL: ${{ inputs.base-url }}
+          INPUT_MIN_INSTALLER_VERSION: ${{ inputs.min-installer-version }}
+        run: |
+          set -euo pipefail
+          args=(
+            release finalize
+            --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
+            --dist "$GITHUB_WORKSPACE/$INPUT_DIST"
+          )
+          if [ -n "$INPUT_BASE_URL" ]; then args+=(--base-url "$INPUT_BASE_URL"); fi
+          if [ -n "$INPUT_CHANNEL" ]; then args+=(--channel "$INPUT_CHANNEL"); fi
+          if [ -n "$INPUT_MIN_INSTALLER_VERSION" ]; then
+            args+=(--min-installer-version "$INPUT_MIN_INSTALLER_VERSION")
+          fi
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer "${args[@]}"
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ inputs.dist }}/
+          if-no-files-found: error
+          retention-days: 7

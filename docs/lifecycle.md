@@ -1,0 +1,95 @@
+# 安装生命周期
+
+## 命令
+
+```text
+installer install   --manifest ... --latest --channel stable
+installer update    --manifest ... --latest --channel stable
+installer install   --manifest ... --release <RELEASE.json>
+installer update    --manifest ... --release <RELEASE.json>
+installer install   --manifest ... --version ... --archive ... --sha256 ...
+installer update    --manifest ... --version ... --archive ... --sha256 ...
+installer repair    --manifest ... [--target ...]
+installer rollback  --manifest ... [--target ...]
+installer uninstall --manifest ... [--purge-data]
+installer status    --manifest ...
+```
+
+`--latest` 通过清单的 `release_source` 查询最新版本；当前 GitHub 来源会读取 GitHub Release 中的 `update-<channel>.json`，再按当前目标选择归档。`--release RELEASE.json` 会自动校验产品、目标、版本、归档名和 SHA-256，并推导归档路径。也可以手动传入 `--version`、`--archive` 和 `--sha256`。目标平台默认由当前主机的 OS/arch 匹配；精确匹配优先于 `universal`，也可以用 `--target` 指定。生命周期命令支持 `--state-dir`，便于 CI 和本地隔离验证。
+
+## 状态布局
+
+```text
+<state-root>/
+  state.json
+  journal.json
+  cache/
+    <version>/
+      <target-id>/
+        payload/
+        payload.sha256
+        record.json
+```
+
+状态文件记录当前版本、上一个版本、目标、归档 SHA-256 和安装时间。版本缓存保存已经校验并解包的 payload，用于离线修复和回滚。事务备份目录与安装根目录同级，成功后即删除，不进入对象状态目录。
+
+默认状态根目录：
+
+- macOS：`~/Library/Application Support/installer/state/<product-id>`
+- Windows：`%LOCALAPPDATA%\installer\state\<product-id>`
+- Linux：`${XDG_STATE_HOME:-~/.local/state}/installer/<product-id>`
+
+安装根目录和数据目录来自产品清单，与状态目录分离。
+
+## 安装与升级事务
+
+```text
+校验参数
+  → 下载或读取归档
+  → 校验 SHA-256
+  → 解包到临时目录
+  → 校验路径安全与主入口
+  → 写入版本缓存
+  → 复制 payload 到安装根目录旁的暂存目录
+  → 写 journal
+  → 安装根目录改名为旧目录
+  → 暂存目录改名为安装根目录
+  → 原子写入 state.json
+  → 清理旧目录与 journal
+```
+
+任何一步失败都执行恢复：
+
+- 旧目录仍在：恢复旧安装根目录。
+- 新目录已换入但状态未提交：删除新目录并恢复旧目录。
+- 进程在交换中断开：下一次 `status` 或生命周期命令先读取 journal 并恢复。
+- 校验、解包或哈希失败：不触碰现有安装。
+
+升级不清理用户数据目录。产品专属数据库迁移不进入通用安装器；它由产品进程在新版本首次启动时执行，并负责自身备份和恢复。
+
+## 修复
+
+`repair` 使用本地版本缓存重新执行同一版本的暂存替换，不依赖网络。版本缓存缺失或损坏时，返回明确错误，要求重新下载对应版本。
+
+## 回滚
+
+`rollback` 交换当前版本与上一个版本。回滚先验证上一个版本的缓存仍存在且入口有效，再执行暂存替换。回滚成功后，两个版本在状态中互换，因此可以再次回滚。
+
+## 卸载
+
+普通 `uninstall`：
+
+1. 恢复或完成未决事务。
+2. 移除安装根目录。
+3. 移除安装器状态和版本缓存。
+4. 保留 `data_dir`。
+
+只有显式传入 `--purge-data` 才删除声明的数据目录。数据目录如果与用户主目录、安装根目录或状态根目录重叠，必须拒绝删除。
+
+## 权限与安全
+
+- 归档解包拒绝绝对路径、`..`、反斜杠路径、符号链接、硬链接、设备文件和特殊文件。
+- 解包限制文件数量与总大小，避免压缩炸弹耗尽磁盘。
+- SHA-256 不匹配、`RELEASE.json` 字段不一致、入口缺失时终止。
+- 临时目录和状态目录在 Unix 上使用 `0700` / `0600` 权限；Windows 依赖用户私有目录 ACL。
+- 安装器不主动结束正在运行的应用。文件被占用时事务失败并保持原安装。

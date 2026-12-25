@@ -1,0 +1,46 @@
+SHELL := /bin/sh
+
+GO ?= go
+PRODUCT ?= flanker
+MANIFEST ?= products/$(PRODUCT)/product.yaml
+
+.PHONY: check fmt fmt-check vet test race schemas-check validate repo-check build clean
+
+check: fmt-check vet schemas-check test race validate repo-check
+
+fmt:
+	gofmt -w $$(find cmd internal schemas -name '*.go')
+
+fmt-check:
+	@files="$$(gofmt -l $$(find cmd internal schemas -name '*.go'))"; \
+	if [ -n "$$files" ]; then \
+		echo "Go files need formatting:"; \
+		echo "$$files"; \
+		exit 1; \
+	fi
+
+vet:
+	$(GO) vet ./...
+
+schemas-check:
+	$(GO) test ./schemas
+
+test:
+	$(GO) test ./...
+
+race:
+	$(GO) test -race -count=1 ./...
+
+validate:
+	$(GO) run ./cmd/installer validate --manifest $(MANIFEST)
+	$(GO) run ./cmd/installer release matrix --manifest $(MANIFEST) --version 0.0.0
+
+repo-check:
+	./scripts/check-repo.sh
+
+build:
+	mkdir -p bin
+	$(GO) build -trimpath -o bin/installer ./cmd/installer
+
+clean:
+	rm -rf bin release-dist
