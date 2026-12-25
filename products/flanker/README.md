@@ -5,6 +5,7 @@
 - `product.yaml`：Flanker 的构建目标、产物命名、安装路径、数据目录、渠道和发布来源（当前为 GitHub Releases）。
 - 产品仓库：`https://github.com/HouByte/flanker`
 - 首个阶段覆盖：macOS universal 桌面端、Windows amd64 桌面端、Linux amd64 独立服务。
+- 应用内引导更新、进度事件和 helper 重启对接：[updater-integration.md](../../docs/updater-integration.md)。
 
 ## 迁移顺序
 

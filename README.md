@@ -200,6 +200,7 @@ jobs:
 - [发布协议](docs/release-protocol.md)
 - [CI 与发布流程](docs/release-pipeline.md)
 - [新产品接入](docs/product-onboarding.md)
+- [应用更新对接](docs/updater-integration.md)
 
 ## 许可
 
