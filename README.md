@@ -113,6 +113,7 @@ product:
   name: My App
   publisher: HouByte
 version:
+  env: INSTALLER_VERSION
   file: package.json
   path: version
 channels:
@@ -135,7 +136,14 @@ targets:
       toolchains: [go@1.24.x]
       steps:
         - name: Build
-          command: ["go", "build", "-o", "build/app", "./cmd/app"]
+          command:
+            - go
+            - build
+            - -ldflags
+            - -X main.version=${version}
+            - -o
+            - build/app
+            - ./cmd/app
       outputs:
         - from: build/app
           to: payload/app
@@ -159,17 +167,26 @@ targets:
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without a leading v
+        required: true
+        type: string
 
 jobs:
   package:
     uses: HouByte/installer/.github/workflows/reusable-release.yml@main
     with:
       manifest: release/product.yaml
+      version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist
 ```
 
-工作流会根据清单生成目标矩阵，在对应平台 runner 上构建、打包、校验产物，并生成更新源或发布包。生产环境建议把 `@main` 固定为发布 tag。
+共享工作流会从 tag 或 `version` 输入解析版本，注入 `INSTALLER_VERSION` 和构建命令模板，再根据清单生成目标矩阵，在对应平台 runner 上构建、打包、校验产物，并生成更新源或发布包。产品不需要提交版本号。生产环境建议把 `@main` 固定为发布 tag。
 
 ### 3. 在产品环境完成签名和发布
 
@@ -187,7 +204,7 @@ jobs:
 | 共享负责 | 产品负责 |
 |---|---|
 | 产品清单 Schema 与校验 | 产品信息和构建命令 |
-| 构建矩阵、打包、产物校验 | 版本文件内容 |
+| 版本解析、注入、构建矩阵、打包、产物校验 | 产品信息和构建命令 |
 | 更新源和发布元数据协议 | GitHub 仓库和发布权限 |
 | 安装、更新、修复、回滚、卸载 | 数据迁移和业务冒烟测试 |
 | 可复用 CI 工作流 | 签名、公证和产品专属配置 |

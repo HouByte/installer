@@ -1,7 +1,15 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without a leading v
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -11,4 +19,5 @@ jobs:
     uses: HouByte/installer/.github/workflows/reusable-release.yml@main
     with:
       manifest: release/product.yaml
+      version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist

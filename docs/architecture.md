@@ -32,7 +32,7 @@ Installer 是 HouByte 产品共用的安装器与发布基础设施。它把产�
 
 共享的是流程、数据格式和事务实现：
 
-- 构建版本读取与一致性检查
+- 版本解析、注入与一致性检查
 - 已发布版本与更新源发现（当前内置 GitHub Releases）
 - 构建矩阵
 - 产物目录与命名
@@ -111,7 +111,7 @@ dist/update-<channel>.json
 
 ## 模板与 Flanker 迁移
 
-`templates/product/` 是新项目的最小复制模板；它只包含产品清单、版本文件和薄的发布工作流，不复制共享引擎。
+`templates/product/` 是新项目的最小复制模板；它只包含产品清单、构建时版本注入示例和薄的发布工作流，不复制共享引擎。
 
 Flanker 当前的 `scripts/package-release.sh` 和内置安装器按迁移期资产处理：
 

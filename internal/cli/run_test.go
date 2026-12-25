@@ -182,3 +182,31 @@ func TestResolveLatestInputsFromGitHubSource(t *testing.T) {
 		t.Fatalf("archive URL = %q, want %q", archiveURL, wantURL)
 	}
 }
+
+func TestVersionCommandResolvesTagAndPrintsGithubOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{
+		"version",
+		"--manifest", "../../products/flanker/product.yaml",
+		"--tag", "v2.3.4",
+		"--github-output",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("version command exit = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.String() != "version=2.3.4\n" {
+		t.Fatalf("version output = %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run([]string{
+		"version",
+		"--manifest", "../../products/flanker/product.yaml",
+		"--version", "1.0.0",
+		"--tag", "v2.3.4",
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("expected mismatched version and tag to fail")
+	}
+}

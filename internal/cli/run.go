@@ -86,6 +86,10 @@ func runVersion(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	manifestPath := fs.String("manifest", "", "path to product.yaml")
 	root := fs.String("root", ".", "product repository root")
+	versionFlag := fs.String("version", "", "explicit product version")
+	tag := fs.String("tag", "", "release tag name")
+	tagPrefix := fs.String("tag-prefix", "", "override release tag prefix")
+	githubOutput := fs.Bool("github-output", false, "print version=<value> for GITHUB_OUTPUT")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -93,9 +97,18 @@ func runVersion(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	version, err := manifest.ResolveVersion(m, *root, os.Getenv)
+	version, err := release.ResolveVersion(m, *root, release.VersionOptions{
+		Version:   *versionFlag,
+		Tag:       *tag,
+		TagPrefix: *tagPrefix,
+		Lookup:    os.Getenv,
+	})
 	if err != nil {
 		return err
+	}
+	if *githubOutput {
+		fmt.Fprintf(stdout, "version=%s\n", version)
+		return nil
 	}
 	fmt.Fprintln(stdout, version)
 	return nil
@@ -137,7 +150,7 @@ func runReleaseMatrix(args []string, stdout io.Writer) error {
 	}
 	resolved := *version
 	if resolved == "" {
-		resolved, err = manifest.ResolveVersion(m, *root, os.Getenv)
+		resolved, err = release.ResolveVersion(m, *root, release.VersionOptions{Lookup: os.Getenv})
 		if err != nil {
 			return err
 		}
@@ -233,6 +246,7 @@ func runReleaseFinalize(args []string, stdout io.Writer) error {
 	channel := fs.String("channel", "", "update channel (defaults to manifest default)")
 	baseURL := fs.String("base-url", "", "https base URL, may contain ${version}")
 	minInstaller := fs.String("min-installer-version", "", "minimum installer version advertised in feed")
+	expectedVersion := fs.String("version", "", "expected product version for all targets")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -245,6 +259,7 @@ func runReleaseFinalize(args []string, stdout io.Writer) error {
 		Channel:             *channel,
 		BaseURL:             *baseURL,
 		MinInstallerVersion: *minInstaller,
+		ExpectedVersion:     *expectedVersion,
 	})
 	if err != nil {
 		return err

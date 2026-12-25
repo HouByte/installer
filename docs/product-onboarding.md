@@ -3,7 +3,7 @@
 ## 最小接入步骤
 
 1. 复制 `templates/product/` 到产品仓库，替换 `sample-app`、构建命令、安装路径和数据目录；清单放在 `release/product.yaml`。
-2. 填写产品身份、构建版本来源、`release_source`（当前使用 GitHub）、渠道、目标平台、构建步骤、输出映射、安装路径和数据目录。
+2. 填写产品身份、版本来源（默认使用 tag/`INSTALLER_VERSION` 注入）、`release_source`（当前使用 GitHub）、渠道、目标平台、构建步骤、输出映射、安装路径和数据目录。
 3. 用 Schema 和 CLI 校验清单：
 
 ```sh

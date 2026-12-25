@@ -17,21 +17,26 @@
 
 ```text
 读取 product.yaml
-  → 生成目标矩阵
+  → 统一解析版本：version 输入 / tag / manifest 默认值
+  → 校验 SemVer；输入版本与 tag 同时存在时必须一致
+  → 生成目标矩阵（所有目标共用同一个解析版本）
   → 每个目标在对应 runner 上执行 manifest.build.steps
+      注入 INSTALLER_VERSION、展开构建命令模板、临时同步版本文件
   → 复制 build.outputs 到 payload/
   → 生成规范化归档
   → 写入 RELEASE.json / SHA256SUMS
   → 上传目标产物（签名由产品环境负责）
-  → 汇总并 verify
+  → 汇总并按解析版本校验所有目标
   → 有 release_source（当前为 GitHub）或 base URL 时生成 update-<channel>.json
   → 都没有时执行 release seal
   → 重新 verify
 ```
 
+版本解析只在 `plan` job 执行一次，并通过 job output 传给所有构建和最终校验步骤。产品配置只声明 `product.yaml` 中的 version 来源/版本文件和构建命令，不需要自己解析 tag、比较版本或维护发布脚本。
+
 工作流本身不保存任何产品凭据，也不默认发布 GitHub Release。默认的复用工作流只请求 `contents: read`，在共享 runner 上完成构建、打包、封存和校验；需要签名凭据的步骤放在产品仓库自己的受控环境中。当前内置发布来源为 GitHub Releases，后续来源通过 provider 扩展。产品仓库的调用入口负责：
 
-1. 调用复用工作流，传入 `manifest` 路径。
+1. 调用复用工作流，传入 `manifest` 路径；tag 发布会自动解析 tag 中的版本，手动触发可传 `version`。
 2. 在受控环境执行产品签名 / 公证，把已签名产物交给共享校验步骤。
 3. 使用产品仓库自己的 `GITHUB_TOKEN` 或发布权限创建 GitHub Release，并上传各目标归档和 `update-<channel>.json`。这样安装器 `--latest` 可以直接从 GitHub 发现新版本。
 

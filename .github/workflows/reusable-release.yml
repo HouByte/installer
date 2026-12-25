@@ -13,7 +13,7 @@ on:
         type: string
         default: main
       version:
-        description: Optional product version override
+        description: Optional strict SemVer product version override (without tag prefix)
         required: false
         type: string
         default: ""
@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      version: ${{ steps.matrix.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,23 +67,40 @@ jobs:
           go-version-file: .installer/go.mod
           cache: true
           cache-dependency-path: .installer/go.sum
-      - name: Derive matrix from product manifest
+      - name: Resolve version and derive matrix
         id: matrix
         env:
           INPUT_MANIFEST: ${{ inputs.manifest }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_REF_TYPE: ${{ github.ref_type }}
+          INPUT_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          cd "$GITHUB_WORKSPACE/.installer"
+          version_args=(
+            version
+            --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
+            --root "$GITHUB_WORKSPACE/product"
+          )
+          if [ -n "$INPUT_VERSION" ]; then
+            version_args+=(--version "$INPUT_VERSION")
+          fi
+          if [ "$INPUT_REF_TYPE" = "tag" ]; then
+            version_args+=(--tag "$INPUT_REF_NAME")
+          fi
+          RESOLVED_VERSION="$(go run ./cmd/installer "${version_args[@]}")"
+          if [ -z "$RESOLVED_VERSION" ]; then
+            echo "resolved product version is empty" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$RESOLVED_VERSION" >> "$GITHUB_OUTPUT"
           args=(
             release matrix
             --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
             --root "$GITHUB_WORKSPACE/product"
+            --version "$RESOLVED_VERSION"
             --github-output
           )
-          if [ -n "$INPUT_VERSION" ]; then
-            args+=(--version "$INPUT_VERSION")
-          fi
-          cd "$GITHUB_WORKSPACE/.installer"
           go run ./cmd/installer "${args[@]}" >> "$GITHUB_OUTPUT"
 
   build:
@@ -115,21 +133,23 @@ jobs:
       - name: Build target artifact
         env:
           INPUT_MANIFEST: ${{ inputs.manifest }}
-          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ needs.plan.outputs.version }}
           INPUT_DIST: ${{ inputs.dist }}
           TARGET_ID: ${{ matrix.id }}
         run: |
           set -euo pipefail
+          if [ -z "$INPUT_VERSION" ]; then
+            echo "resolved product version is empty" >&2
+            exit 1
+          fi
           args=(
             release build
             --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
             --root "$GITHUB_WORKSPACE/product"
             --target "$TARGET_ID"
             --dist "$GITHUB_WORKSPACE/$INPUT_DIST"
+            --version "$INPUT_VERSION"
           )
-          if [ -n "$INPUT_VERSION" ]; then
-            args+=(--version "$INPUT_VERSION")
-          fi
           cd "$GITHUB_WORKSPACE/.installer"
           go run ./cmd/installer "${args[@]}"
       - name: Upload target artifact
@@ -142,7 +162,9 @@ jobs:
 
   finalize:
     name: Finalize release tree
-    needs: build
+    needs:
+      - plan
+      - build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -168,16 +190,22 @@ jobs:
       - name: Seal or finalize
         env:
           INPUT_MANIFEST: ${{ inputs.manifest }}
+          INPUT_VERSION: ${{ needs.plan.outputs.version }}
           INPUT_DIST: ${{ inputs.dist }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_BASE_URL: ${{ inputs.base-url }}
           INPUT_MIN_INSTALLER_VERSION: ${{ inputs.min-installer-version }}
         run: |
           set -euo pipefail
+          if [ -z "$INPUT_VERSION" ]; then
+            echo "resolved product version is empty" >&2
+            exit 1
+          fi
           args=(
             release finalize
             --manifest "$GITHUB_WORKSPACE/product/$INPUT_MANIFEST"
             --dist "$GITHUB_WORKSPACE/$INPUT_DIST"
+            --version "$INPUT_VERSION"
           )
           if [ -n "$INPUT_BASE_URL" ]; then args+=(--base-url "$INPUT_BASE_URL"); fi
           if [ -n "$INPUT_CHANNEL" ]; then args+=(--channel "$INPUT_CHANNEL"); fi

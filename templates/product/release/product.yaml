@@ -7,8 +7,7 @@ product:
   homepage: https://github.com/HouByte/sample-app
 
 version:
-  file: version.json
-  path: version
+  env: INSTALLER_VERSION
 
 channels:
   - id: stable
@@ -32,7 +31,15 @@ targets:
       toolchains: [go@1.24.x]
       steps:
         - name: Build sample app
-          command: ["go", "build", "-trimpath", "-o", "build/app", "./cmd/app"]
+          command:
+            - go
+            - build
+            - -trimpath
+            - -ldflags
+            - -X main.version=${version}
+            - -o
+            - build/app
+            - ./cmd/app
       outputs:
         - from: build/app
           to: payload/app

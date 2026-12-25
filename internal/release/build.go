@@ -90,10 +90,25 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 	vars := manifest.TemplateVars(m, target, version)
 	baseEnv := buildEnv(opts.Env, vars, work)
 
+	restoreVersionFile, err := manifest.MaterializeVersion(m, root, version)
+	if err != nil {
+		return nil, fmt.Errorf("prepare version file: %w", err)
+	}
+	var buildErr error
 	for _, step := range target.Build.Steps {
-		if err := runCommand(step, root, baseEnv, opts.Stdout, opts.Stderr); err != nil {
-			return nil, fmt.Errorf("build step %q: %w", step.Name, err)
+		if err := runCommand(step, root, baseEnv, vars, opts.Stdout, opts.Stderr); err != nil {
+			buildErr = fmt.Errorf("build step %q: %w", step.Name, err)
+			break
 		}
+	}
+	if restoreErr := restoreVersionFile(); buildErr != nil || restoreErr != nil {
+		if buildErr != nil && restoreErr != nil {
+			return nil, errors.Join(buildErr, fmt.Errorf("restore version file: %w", restoreErr))
+		}
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		return nil, fmt.Errorf("restore version file: %w", restoreErr)
 	}
 
 	for _, output := range target.Build.Outputs {
@@ -138,7 +153,7 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 	signingVerified := false
 	if target.Signing != nil && len(target.Signing.Commands) > 0 {
 		for _, step := range target.Signing.Commands {
-			if err := runCommand(step, work, baseEnv, opts.Stdout, opts.Stderr); err != nil {
+			if err := runCommand(step, work, baseEnv, nil, opts.Stdout, opts.Stderr); err != nil {
 				return nil, fmt.Errorf("signing step %q: %w", step.Name, err)
 			}
 		}
@@ -240,13 +255,23 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 	return release, nil
 }
 
-func runCommand(step manifest.Command, baseDir string, baseEnv []string, stdout, stderr io.Writer) error {
+func runCommand(step manifest.Command, baseDir string, baseEnv []string, vars map[string]string, stdout, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	if len(step.Command) == 0 {
 		return fmt.Errorf("command is empty")
 	}
-	command := exec.CommandContext(ctx, step.Command[0], step.Command[1:]...)
+	args := append([]string(nil), step.Command...)
+	if vars != nil {
+		for i, arg := range args {
+			rendered, err := manifest.RenderTemplate(arg, vars)
+			if err != nil {
+				return fmt.Errorf("argument %d: %w", i, err)
+			}
+			args[i] = rendered
+		}
+	}
+	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	workDir := baseDir
 	if step.WorkingDirectory != "" {
 		joined, err := secureExistingJoin(baseDir, filepath.FromSlash(step.WorkingDirectory))

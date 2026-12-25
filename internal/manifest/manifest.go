@@ -201,8 +201,8 @@ func (m *Manifest) Validate() error {
 	if m.Version.Env == "" && (m.Version.File == "" || m.Version.Path == "") {
 		return fmt.Errorf("version must define env or file plus path")
 	}
-	if m.Version.Env != "" && (m.Version.File != "" || m.Version.Path != "") {
-		return fmt.Errorf("version cannot define both env and file sources")
+	if (m.Version.File == "") != (m.Version.Path == "") {
+		return fmt.Errorf("version file and path must be defined together")
 	}
 
 	channels := make(map[string]struct{}, len(m.Channels))
@@ -262,7 +262,18 @@ func (m *Manifest) Validate() error {
 		if strings.TrimSpace(target.Build.Runner) == "" {
 			return fmt.Errorf("target %s build.runner is required", target.ID)
 		}
-		for _, step := range append(append([]Command{}, target.Build.Steps...), signingCommands(target)...) {
+		vars := TemplateVars(m, target, "0.0.0")
+		for _, step := range target.Build.Steps {
+			if err := validateCommand(step); err != nil {
+				return fmt.Errorf("target %s: %w", target.ID, err)
+			}
+			for _, arg := range step.Command {
+				if _, err := RenderTemplate(arg, vars); err != nil {
+					return fmt.Errorf("target %s build step %q: %w", target.ID, step.Name, err)
+				}
+			}
+		}
+		for _, step := range signingCommands(target) {
 			if err := validateCommand(step); err != nil {
 				return fmt.Errorf("target %s: %w", target.ID, err)
 			}
@@ -281,7 +292,6 @@ func (m *Manifest) Validate() error {
 		if err := validateInstall(target); err != nil {
 			return err
 		}
-		vars := TemplateVars(m, target, "0.0.0")
 		artifact, err := RenderTemplate(target.Package.Artifact, vars)
 		if err != nil {
 			return fmt.Errorf("target %s artifact: %w", target.ID, err)
@@ -494,17 +504,11 @@ func ResolveVersion(m *Manifest, productRoot string, lookup func(string) string)
 		if err != nil {
 			return "", fmt.Errorf("read version file %s: %w", filePath, err)
 		}
-		var doc any
-		if err := yaml.Unmarshal(data, &doc); err != nil {
+		doc, err := parseVersionDocument(data)
+		if err != nil {
 			return "", fmt.Errorf("parse version file %s: %w", filePath, err)
 		}
-		if json.Valid(data) {
-			var jsonDoc any
-			if err := json.Unmarshal(data, &jsonDoc); err == nil {
-				doc = jsonDoc
-			}
-		}
-		value, err := lookupDotPath(normalizeYAML(doc), m.Version.Path)
+		value, err := lookupDotPath(doc, m.Version.Path)
 		if err != nil {
 			return "", fmt.Errorf("version path %s in %s: %w", m.Version.Path, filePath, err)
 		}
@@ -516,6 +520,177 @@ func ResolveVersion(m *Manifest, productRoot string, lookup func(string) string)
 		return "", fmt.Errorf("product version is invalid: %w", err)
 	}
 	return version, nil
+}
+
+// MaterializeVersion temporarily writes version to the manifest's version file for a build.
+// The returned restore function must be called after build steps finish.
+func MaterializeVersion(m *Manifest, productRoot, version string) (func() error, error) {
+	noop := func() error { return nil }
+	if m.Version.File == "" {
+		return noop, nil
+	}
+	if _, err := semver.Parse(version); err != nil {
+		return nil, fmt.Errorf("invalid version: %w", err)
+	}
+	if err := validateRelativePath(m.Version.File, "version file"); err != nil {
+		return nil, err
+	}
+	filePath := filepath.Join(productRoot, filepath.FromSlash(m.Version.File))
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("stat version file %s: %w", filePath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("version file %s is not a regular file", filePath)
+	}
+	original, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("read version file %s: %w", filePath, err)
+	}
+	doc, err := parseVersionDocument(original)
+	if err != nil {
+		return nil, fmt.Errorf("parse version file %s: %w", filePath, err)
+	}
+	current, err := lookupDotPath(doc, m.Version.Path)
+	if err != nil {
+		return nil, fmt.Errorf("version path %s in %s: %w", m.Version.Path, filePath, err)
+	}
+	if current == version {
+		return noop, nil
+	}
+	var rendered []byte
+	if json.Valid(original) {
+		if err := setDotPath(doc, m.Version.Path, version); err != nil {
+			return nil, fmt.Errorf("version path %s in %s: %w", m.Version.Path, filePath, err)
+		}
+		var buf bytes.Buffer
+		encoder := json.NewEncoder(&buf)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(doc); err != nil {
+			return nil, fmt.Errorf("encode version file %s: %w", filePath, err)
+		}
+		rendered = buf.Bytes()
+	} else {
+		var node yaml.Node
+		if err := yaml.Unmarshal(original, &node); err != nil {
+			return nil, fmt.Errorf("parse version file %s: %w", filePath, err)
+		}
+		if err := setYAMLNodePath(&node, m.Version.Path, version); err != nil {
+			return nil, fmt.Errorf("version path %s in %s: %w", m.Version.Path, filePath, err)
+		}
+		var buf bytes.Buffer
+		encoder := yaml.NewEncoder(&buf)
+		encoder.SetIndent(2)
+		if err := encoder.Encode(&node); err != nil {
+			return nil, fmt.Errorf("encode version file %s: %w", filePath, err)
+		}
+		if err := encoder.Close(); err != nil {
+			return nil, fmt.Errorf("encode version file %s: %w", filePath, err)
+		}
+		rendered = buf.Bytes()
+	}
+	mode := info.Mode().Perm()
+	if err := os.WriteFile(filePath, rendered, mode); err != nil {
+		return nil, fmt.Errorf("write version file %s: %w", filePath, err)
+	}
+	restored := false
+	return func() error {
+		if restored {
+			return nil
+		}
+		restored = true
+		if err := os.WriteFile(filePath, original, mode); err != nil {
+			return fmt.Errorf("restore version file %s: %w", filePath, err)
+		}
+		return nil
+	}, nil
+}
+
+func parseVersionDocument(data []byte) (any, error) {
+	if json.Valid(data) {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		var doc any
+		if err := decoder.Decode(&doc); err != nil {
+			return nil, err
+		}
+		return doc, nil
+	}
+	var doc any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return normalizeYAML(doc), nil
+}
+
+func setDotPath(doc any, path, value string) error {
+	if path == "" {
+		return fmt.Errorf("path is empty")
+	}
+	segments := strings.Split(path, ".")
+	current := doc
+	for index, segment := range segments {
+		object, ok := current.(map[string]any)
+		if !ok {
+			return fmt.Errorf("segment %q does not refer to an object", segment)
+		}
+		next, ok := object[segment]
+		if !ok {
+			return fmt.Errorf("segment %q was not found", segment)
+		}
+		if index == len(segments)-1 {
+			if _, ok := next.(string); !ok {
+				return fmt.Errorf("value is %T, expected string", next)
+			}
+			object[segment] = value
+			return nil
+		}
+		current = next
+	}
+	return nil
+}
+
+func setYAMLNodePath(doc *yaml.Node, path, value string) error {
+	if path == "" {
+		return fmt.Errorf("path is empty")
+	}
+	node := doc
+	if node.Kind == yaml.DocumentNode {
+		if len(node.Content) != 1 {
+			return fmt.Errorf("document is empty")
+		}
+		node = node.Content[0]
+	}
+	segments := strings.Split(path, ".")
+	for index, segment := range segments {
+		if node.Kind != yaml.MappingNode {
+			return fmt.Errorf("segment %q does not refer to an object", segment)
+		}
+		found := false
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind != yaml.ScalarNode || key.Value != segment {
+				continue
+			}
+			found = true
+			child := node.Content[i+1]
+			if index == len(segments)-1 {
+				if child.Kind != yaml.ScalarNode {
+					return fmt.Errorf("value is not a scalar")
+				}
+				child.Tag = "!!str"
+				child.Value = value
+				return nil
+			}
+			node = child
+			break
+		}
+		if !found {
+			return fmt.Errorf("segment %q was not found", segment)
+		}
+	}
+	return nil
 }
 
 func lookupDotPath(doc any, path string) (string, error) {

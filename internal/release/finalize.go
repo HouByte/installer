@@ -20,6 +20,7 @@ type FinalizeOptions struct {
 	Channel             string
 	BaseURL             string
 	MinInstallerVersion string
+	ExpectedVersion     string
 	Now                 func() time.Time
 }
 
@@ -40,6 +41,9 @@ func Finalize(m *manifest.Manifest, opts FinalizeOptions) (*protocol.UpdateFeed,
 	registry := source.DefaultRegistry()
 	targets, err := verifyTargets(m, opts.DistDir)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkExpectedVersion(targets, opts.ExpectedVersion); err != nil {
 		return nil, err
 	}
 	byVersion := make(map[string]*protocol.FeedRelease)
@@ -131,6 +135,21 @@ func Finalize(m *manifest.Manifest, opts FinalizeOptions) (*protocol.UpdateFeed,
 	return feed, nil
 }
 
+func checkExpectedVersion(targets []verifiedTarget, expected string) error {
+	if expected == "" {
+		return nil
+	}
+	if _, err := semver.Parse(expected); err != nil {
+		return fmt.Errorf("expected version %q: %w", expected, err)
+	}
+	for _, item := range targets {
+		if item.release.Version != expected {
+			return fmt.Errorf("target %s version %s does not match expected %s", item.target.ID, item.release.Version, expected)
+		}
+	}
+	return nil
+}
+
 func containsString(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
@@ -143,7 +162,7 @@ func containsString(values []string, want string) bool {
 // FinalizeOrSeal finalizes the update feed when a release source is available; otherwise it seals the tree.
 func FinalizeOrSeal(m *manifest.Manifest, opts FinalizeOptions) (*protocol.UpdateFeed, *VerifyReport, bool, error) {
 	if strings.TrimSpace(opts.BaseURL) == "" && m.ReleaseSource == nil {
-		report, err := Seal(m, opts.DistDir)
+		report, err := seal(m, opts.DistDir, opts.ExpectedVersion)
 		if err != nil {
 			return nil, nil, true, err
 		}

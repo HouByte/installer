@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/HouByte/installer/internal/manifest"
+	"github.com/HouByte/installer/internal/semver"
 )
 
 // MatrixEntry is one row of the manifest-derived CI build matrix.
@@ -26,6 +27,9 @@ type MatrixEntry struct {
 func Matrix(m *manifest.Manifest, version string) ([]MatrixEntry, error) {
 	if version == "" {
 		return nil, fmt.Errorf("version is required")
+	}
+	if _, err := semver.Parse(version); err != nil {
+		return nil, fmt.Errorf("version %q: %w", version, err)
 	}
 	entries := make([]MatrixEntry, 0, len(m.Targets))
 	for i := range m.Targets {
