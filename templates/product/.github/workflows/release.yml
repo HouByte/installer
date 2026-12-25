@@ -1,0 +1,14 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    uses: HouByte/installer/.github/workflows/reusable-release.yml@main
+    with:
+      manifest: release/product.yaml
+      dist: release-dist

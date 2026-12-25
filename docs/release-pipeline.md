@@ -46,7 +46,7 @@
 products/flanker/product.yaml   Flanker 的产品清单
 ```
 
-Flanker 现有 `scripts/package-release.sh` 暂时作为 `build.steps` 的适配入口使用。等清单稳定后，可以把具体打包脚本的能力迁入通用发布引擎，Flanker 仓库只保留构建、签名和产品冒烟测试。
+Flanker 现有 `scripts/package-release.sh` 和内置安装器暂时作为迁移期适配入口使用。迁移完成后，发布脚本和打包能力进入共享发布引擎，安装与维护进入统一安装器，Flanker 仓库只保留构建、签名、迁移和产品冒烟测试。届时可将 Flanker 的稳定组合提炼为完整产品模板。
 
 第一阶段验证矩阵：
 

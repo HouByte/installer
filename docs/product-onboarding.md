@@ -2,7 +2,7 @@
 
 ## 最小接入步骤
 
-1. 在产品仓库新增 `release/product.yaml`；如需在本仓库保留参考配置，可同时放到 `products/<product-id>/product.yaml`。
+1. 复制 `templates/product/` 到产品仓库，替换 `sample-app`、构建命令、安装路径和数据目录；清单放在 `release/product.yaml`。
 2. 填写产品身份、构建版本来源、`release_source`（当前使用 GitHub）、渠道、目标平台、构建步骤、输出映射、安装路径和数据目录。
 3. 用 Schema 和 CLI 校验清单：
 
@@ -12,7 +12,7 @@ go run ./cmd/installer version --manifest /path/to/product/release/product.yaml 
 go run ./cmd/installer release matrix --manifest /path/to/product/release/product.yaml
 ```
 
-4. 在产品仓库增加一个薄的调用工作流，引用本仓库的复用发布工作流。
+4. 保留模板中的薄工作流，引用本仓库的复用发布工作流。
 5. 在产品仓库自己的环境中配置签名、公证和发布凭据。
 6. 先跑一组临时目录生命周期测试，再启用真实系统集成测试。
 
@@ -21,6 +21,7 @@ go run ./cmd/installer release matrix --manifest /path/to/product/release/produc
 - 不要在通用代码中增加按产品 ID 分支的逻辑。
 - 不要把产品签名密钥、公证凭据或 GitHub token 放进本仓库。
 - 不要把业务数据迁移脚本塞进通用安装事务。
+- 不要把 Flanker 当前的 `scripts/package-release.sh` 或内置安装器复制到新产品；它们是迁移期资产。
 - 不要在产品仓库复制一套发布元数据生成和哈希校验脚本。
 - 不要用字符串拼接 shell 命令代替清单里的 argv 命令。
 

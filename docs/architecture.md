@@ -108,3 +108,15 @@ dist/update-<channel>.json
 - 签名验证适配器：负责 Windows Authenticode、macOS codesign / notarization、其他平台签名验证。
 
 首个版本只实现 `zip`、`tar.gz` 和目录级暂存替换。DMG、PKG、MSI、NSIS 等原生格式作为后续适配器接入，复用同一份清单、元数据和事务协议。
+
+## 模板与 Flanker 迁移
+
+`templates/product/` 是新项目的最小复制模板；它只包含产品清单、版本文件和薄的发布工作流，不复制共享引擎。
+
+Flanker 当前的 `scripts/package-release.sh` 和内置安装器按迁移期资产处理：
+
+1. 先由共享发布工作流接管构建、打包、校验和 GitHub 更新源。
+2. 再由统一安装器接管安装、更新、修复、回滚和卸载。
+3. Flanker 稳定后，将其经过实际验证的产品组合提炼为更完整的产品模板。
+
+模板始终消费同一份 `product.yaml` Schema、发布协议和生命周期引擎，不形成第二套实现，也不携带签名密钥或业务迁移逻辑。

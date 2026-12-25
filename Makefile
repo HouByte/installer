@@ -33,6 +33,7 @@ race:
 
 validate:
 	$(GO) run ./cmd/installer validate --manifest $(MANIFEST)
+	$(GO) run ./cmd/installer validate --manifest templates/product/release/product.yaml
 	$(GO) run ./cmd/installer release matrix --manifest $(MANIFEST) --version 0.0.0
 
 repo-check:

@@ -18,7 +18,9 @@ Read `AGENTS.md`, then the relevant contract in `schemas/` and the closest imple
 5. Preserve user data unless the caller explicitly requests `uninstall --purge-data`.
 6. Keep credentials out of the repository: no signing keys, notarization profiles, tokens, passwords, or release permissions.
 7. Keep build version extraction separate from published-release discovery. GitHub Releases is the built-in release source; add future sources behind the provider boundary.
-8. `docs/drafts/` is ignored scratch space. Stable contracts belong in `schemas/` and `docs/`.
+8. Flanker's legacy release script and built-in installer are migration inputs, not patterns to copy into new products. Prefer manifest build steps, the shared workflow, and the shared installer.
+9. Templates under `templates/` must consume the same schemas, protocols, and workflows; do not fork shared logic into a template.
+10. `docs/drafts/` is ignored scratch space. Stable contracts belong in `schemas/` and `docs/`.
 
 ## Change workflow
 
@@ -30,4 +32,4 @@ Read `AGENTS.md`, then the relevant contract in `schemas/` and the closest imple
 
 ## When adding a product
 
-Add only `products/<id>/product.yaml` and product-specific onboarding notes. Do not add a new build script unless the manifest cannot express the step cleanly; improve the generic engine instead.
+Start from `templates/product/` when the product fits the standard model, then add only `products/<id>/product.yaml` and product-specific onboarding notes. Do not copy Flanker's transitional scripts. Do not add a new build script unless the manifest cannot express the step cleanly; improve the generic engine instead.

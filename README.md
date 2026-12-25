@@ -104,7 +104,7 @@ make build
 
 ### 1. 提供产品清单
 
-在产品仓库准备 `release/product.yaml`：
+最快的方式是复制 [`templates/product/`](templates/product/README.md) 到产品仓库，再替换产品标识、构建命令和安装路径。清单放在 `release/product.yaml`：
 
 ```yaml
 schema_version: 1

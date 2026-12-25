@@ -31,6 +31,7 @@ When behavior and documentation disagree, fix the implementation and contract to
 - `internal/platform/`: OS path resolution and process environment helpers.
 - `schemas/`: JSON Schemas for product manifests, release metadata, and update feeds.
 - `products/`: product manifests and onboarding notes.
+- `templates/`: copyable product starter templates that consume the same schemas and workflows.
 - `.github/workflows/`: repository CI and reusable release workflow.
 - `.skills/`: the single physical skill directory. `.agents/skills` and `.claude/skills` are symlinks to it.
 
@@ -46,6 +47,8 @@ When behavior and documentation disagree, fix the implementation and contract to
 - Build version extraction and published-release discovery are separate concerns. GitHub Releases is the only built-in release source; additional sources implement the provider boundary without changing lifecycle code.
 - Release metadata uses the schema in `schemas/release.schema.json`; checksums use lowercase SHA-256 hex and standard `SHA256SUMS` lines.
 - Native package adapters (DMG/PKG/MSI/NSIS) may be added later, but they must implement the same transaction and verification interfaces.
+- Flanker's current `scripts/package-release.sh` and built-in installer are migration inputs, not canonical shared implementations. Replace them with the shared release workflow and installer instead of copying them into new products.
+- Templates must remain schema-valid, contain no product credentials or business logic, and call the shared workflow rather than duplicating it.
 
 ## Language policy
 

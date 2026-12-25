@@ -28,6 +28,23 @@ func TestLoadFlankerManifest(t *testing.T) {
 	}
 }
 
+func TestLoadProductTemplate(t *testing.T) {
+	m, err := Load("../../templates/product/release/product.yaml")
+	if err != nil {
+		t.Fatalf("load product template: %v", err)
+	}
+	if m.Product.ID != "sample-app" || len(m.Targets) != 1 {
+		t.Fatalf("unexpected template manifest: %+v", m)
+	}
+	version, err := ResolveVersion(m, "../../templates/product", nil)
+	if err != nil {
+		t.Fatalf("resolve template version: %v", err)
+	}
+	if version != "0.1.0" {
+		t.Fatalf("template version = %q", version)
+	}
+}
+
 func TestLoadRejectsUnknownField(t *testing.T) {
 	data, err := os.ReadFile("../../products/flanker/product.yaml")
 	if err != nil {
