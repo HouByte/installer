@@ -187,7 +187,7 @@ func TestVersionCommandResolvesTagAndPrintsGithubOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{
 		"version",
-		"--manifest", "../../products/flanker/product.yaml",
+		"--manifest", "../../templates/product/release/product.yaml",
 		"--tag", "v2.3.4",
 		"--github-output",
 	}, &stdout, &stderr)
@@ -202,7 +202,7 @@ func TestVersionCommandResolvesTagAndPrintsGithubOutput(t *testing.T) {
 	stderr.Reset()
 	code = Run([]string{
 		"version",
-		"--manifest", "../../products/flanker/product.yaml",
+		"--manifest", "../../templates/product/release/product.yaml",
 		"--version", "1.0.0",
 		"--tag", "v2.3.4",
 	}, &stdout, &stderr)

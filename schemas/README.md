@@ -1,6 +1,6 @@
 # Schema
 
-- `product.schema.json`：`products/<id>/product.yaml` 的声明式合同。
+- `product.schema.json`：产品仓库 `release/product.yaml` 的声明式合同。
 - `release.schema.json`：每个发布目标的 `RELEASE.json` 合同。
 - `update-feed.schema.json`：`update-<channel>.json` 更新源合同。
 

@@ -1,12 +1,12 @@
 # Installer Collaboration Guide
 
-This repository contains the shared installer runtime, release protocol, reusable CI, and product manifests for HouByte desktop and service products.
+This repository contains the shared installer runtime, release protocol, reusable CI, and generic product templates/fixtures for HouByte desktop and service products.
 
 ## Product boundary
 
 - The installer is written in Go so it can ship as a small cross-platform binary. Go is an implementation choice, not a constraint on target products.
 - Target products may use any language, build system, desktop shell, or service runtime.
-- Flanker is the first reference product. Do not copy Flanker business logic into shared packages.
+- Flanker is the first reference product; its product manifest and release workflow live in the Flanker repository. Do not copy Flanker business logic into shared packages.
 - Shared code owns manifests, release metadata, transactions, verification, and lifecycle semantics.
 - Product repositories own source, build commands, migrations, smoke tests, signing credentials, notarization credentials, and release permissions.
 
@@ -14,7 +14,7 @@ This repository contains the shared installer runtime, release protocol, reusabl
 
 1. `AGENTS.md` defines repository rules and boundaries.
 2. `schemas/` defines the machine-readable product and release contracts.
-3. `products/<product-id>/product.yaml` is the only per-product configuration source.
+3. Each product repository's `release/product.yaml` is the only per-product configuration source; this repository owns schemas, shared engines, templates, and test fixtures.
 4. `docs/` contains stable design and operating documentation.
 5. `docs/drafts/` is a local, ignored scratch area. Never commit drafts, prototypes, or notes from that directory.
 
@@ -30,7 +30,7 @@ When behavior and documentation disagree, fix the implementation and contract to
 - `internal/release/`: manifest-driven build matrix, build, finalize, and verification.
 - `internal/platform/`: OS path resolution and process environment helpers.
 - `schemas/`: JSON Schemas for product manifests, release metadata, and update feeds.
-- `products/`: product manifests and onboarding notes.
+- `tests/fixtures/`: generic product fixtures used by repository CI.
 - `templates/`: copyable product starter templates that consume the same schemas and workflows.
 - `.github/workflows/`: repository CI and reusable release workflow.
 - `.skills/`: the single physical skill directory. `.agents/skills` and `.claude/skills` are symlinks to it.

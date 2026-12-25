@@ -1,8 +1,7 @@
 SHELL := /bin/sh
 
 GO ?= go
-PRODUCT ?= flanker
-MANIFEST ?= products/$(PRODUCT)/product.yaml
+MANIFEST ?= tests/fixtures/reusable-product/release/product.yaml
 
 .PHONY: check fmt fmt-check vet test race schemas-check validate repo-check build clean
 

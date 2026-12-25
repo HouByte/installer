@@ -10,21 +10,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestLoadFlankerManifest(t *testing.T) {
-	m, err := Load("../../products/flanker/product.yaml")
+func TestLoadReusableFixture(t *testing.T) {
+	m, err := Load("../../tests/fixtures/reusable-product/release/product.yaml")
 	if err != nil {
-		t.Fatalf("load Flanker manifest: %v", err)
+		t.Fatalf("load reusable fixture: %v", err)
 	}
-	if m.Product.ID != "flanker" {
+	if m.Product.ID != "reusable-smoke" {
 		t.Fatalf("product id = %q", m.Product.ID)
 	}
-	if len(m.Targets) != 3 {
-		t.Fatalf("targets = %d, want 3", len(m.Targets))
+	if len(m.Targets) != 1 {
+		t.Fatalf("targets = %d, want 1", len(m.Targets))
 	}
 	if m.DefaultChannel() != "stable" {
 		t.Fatalf("default channel = %q", m.DefaultChannel())
 	}
-	if m.ReleaseSource == nil || m.ReleaseSource.Type != "github" || m.ReleaseSource.Repository != "HouByte/flanker" {
+	if m.ReleaseSource == nil || m.ReleaseSource.Type != "github" || m.ReleaseSource.Repository != "HouByte/installer" {
 		t.Fatalf("unexpected release source: %+v", m.ReleaseSource)
 	}
 }
@@ -52,7 +52,7 @@ func TestLoadProductTemplate(t *testing.T) {
 }
 
 func TestLoadRejectsUnknownField(t *testing.T) {
-	data, err := os.ReadFile("../../products/flanker/product.yaml")
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestLoadRejectsUnknownField(t *testing.T) {
 }
 
 func TestSemanticValidationRejectsDuplicateDefaultChannel(t *testing.T) {
-	data, err := os.ReadFile("../../products/flanker/product.yaml")
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestResolveVersionFromFileAndEnv(t *testing.T) {
 }
 
 func TestValidateRejectsReservedEnvironmentOverride(t *testing.T) {
-	data, err := os.ReadFile("../../products/flanker/product.yaml")
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestMaterializeVersionYAMLIsTemporary(t *testing.T) {
 }
 
 func TestValidateAllowsEnvWithVersionFile(t *testing.T) {
-	data, err := os.ReadFile("../../products/flanker/product.yaml")
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestValidateAllowsEnvWithVersionFile(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownBuildCommandTemplate(t *testing.T) {
-	data, err := os.ReadFile("../../products/flanker/product.yaml")
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

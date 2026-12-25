@@ -54,7 +54,7 @@ Installer 是 HouByte 产品共用的安装器与发布基础设施。它把产�
 
 ## 产品清单
 
-产品清单是产品接入的唯一配置入口，通常由产品仓库以 `release/product.yaml` 提供；本仓库在 `products/<product-id>/product.yaml` 保留参考清单。所有清单一律由 `schemas/product.schema.json` 校验，并由 Go 运行时再做语义校验。
+产品清单是产品接入的唯一配置入口，由各产品仓库以 `release/product.yaml` 提供；本仓库只保留 `templates/` 和 `tests/fixtures/` 下的通用示例。所有清单一律由 `schemas/product.schema.json` 校验，并由 Go 运行时再做语义校验。
 
 清单可以声明：
 

@@ -1,6 +1,6 @@
 # 产品清单
 
-产品清单通常放在产品仓库的 `release/product.yaml`，也可以任意命名并由 `--manifest` 指定；本仓库在 `products/<product-id>/product.yaml` 保留参考清单。清单由 `schemas/product.schema.json` 约束，加载时同时执行严格字段检查和语义检查，未知字段直接失败。
+产品清单放在产品仓库的 `release/product.yaml`，也可以任意命名并由 `--manifest` 指定；本仓库只保留 `templates/` 和 `tests/fixtures/` 下的通用示例。清单由 `schemas/product.schema.json` 约束，加载时同时执行严格字段检查和语义检查，未知字段直接失败。
 
 ## 示例
 

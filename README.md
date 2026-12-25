@@ -58,26 +58,37 @@ make build
 # 产物：bin/installer
 ```
 
-校验产品清单和查看目标平台：
+校验产品清单和查看目标平台（清单由产品仓库提供）：
 
 ```sh
-./bin/installer validate --manifest products/flanker/product.yaml
-./bin/installer version --manifest products/flanker/product.yaml --root /path/to/flanker
-./bin/installer release matrix --manifest products/flanker/product.yaml
+./bin/installer validate --manifest /path/to/product/release/product.yaml
+./bin/installer version \
+  --manifest /path/to/product/release/product.yaml \
+  --root /path/to/product \
+  --version 1.2.3
+./bin/installer release matrix --manifest /path/to/product/release/product.yaml --version 1.2.3
+```
+
+本仓库的通用模板可以直接校验：
+
+```sh
+./bin/installer validate --manifest templates/product/release/product.yaml
 ```
 
 构建一个目标并生成发布结果：
 
 ```sh
 ./bin/installer release build \
-  --manifest products/flanker/product.yaml \
-  --root /path/to/flanker \
+  --manifest /path/to/product/release/product.yaml \
+  --root /path/to/product \
+  --version 1.2.3 \
   --target server-linux-amd64 \
   --dist release-dist
 
 # 使用清单中的 GitHub 来源生成更新源；没有 release_source 时只封存哈希
 ./bin/installer release finalize \
-  --manifest products/flanker/product.yaml \
+  --manifest /path/to/product/release/product.yaml \
+  --version 1.2.3 \
   --dist release-dist
 ```
 
