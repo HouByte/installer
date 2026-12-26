@@ -232,4 +232,4 @@ jobs:
 
 ## 许可
 
-[Apache License 2.0](LICENSE)
+[MIT License](LICENSE)
