@@ -89,17 +89,22 @@ type PackageSpec struct {
 	Format   string `yaml:"format" json:"format"`
 	Entry    string `yaml:"entry" json:"entry"`
 	Artifact string `yaml:"artifact" json:"artifact"`
+	Source   string `yaml:"source,omitempty" json:"source,omitempty"`
 }
 
 type InstallSpec struct {
-	Root    string `yaml:"root" json:"root"`
-	Entry   string `yaml:"entry" json:"entry"`
-	DataDir string `yaml:"data_dir" json:"data_dir"`
+	Root           string `yaml:"root" json:"root"`
+	Entry          string `yaml:"entry" json:"entry"`
+	DataDir        string `yaml:"data_dir" json:"data_dir"`
+	MSIDirProperty string `yaml:"msi_dir_property,omitempty" json:"msi_dir_property,omitempty"`
 }
 
 type SigningSpec struct {
-	Required bool      `yaml:"required" json:"required"`
-	Commands []Command `yaml:"commands,omitempty" json:"commands,omitempty"`
+	Required     bool      `yaml:"required" json:"required"`
+	RequiresEnv  []string  `yaml:"requires_env,omitempty" json:"requires_env,omitempty"`
+	Verify       string    `yaml:"verify,omitempty" json:"verify,omitempty"`
+	Commands     []Command `yaml:"commands,omitempty" json:"commands,omitempty"`
+	PostCommands []Command `yaml:"post_commands,omitempty" json:"post_commands,omitempty"`
 }
 
 var (
@@ -109,6 +114,7 @@ var (
 	componentPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	sourcePattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 )
 
 // Load reads, schema-validates, and semantically validates a product manifest.
@@ -278,8 +284,8 @@ func (m *Manifest) Validate() error {
 				return fmt.Errorf("target %s: %w", target.ID, err)
 			}
 		}
-		if target.Signing != nil && target.Signing.Required && len(target.Signing.Commands) == 0 {
-			return fmt.Errorf("target %s requires signing but declares no signing commands", target.ID)
+		if err := validateSigning(target); err != nil {
+			return err
 		}
 		for _, output := range target.Build.Outputs {
 			if err := validateOutput(target.ID, output); err != nil {
@@ -308,7 +314,44 @@ func signingCommands(target *Target) []Command {
 	if target.Signing == nil {
 		return nil
 	}
-	return target.Signing.Commands
+	commands := make([]Command, 0, len(target.Signing.Commands)+len(target.Signing.PostCommands))
+	commands = append(commands, target.Signing.Commands...)
+	commands = append(commands, target.Signing.PostCommands...)
+	return commands
+}
+
+func validateSigning(target *Target) error {
+	signing := target.Signing
+	if signing == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(signing.RequiresEnv))
+	for _, name := range signing.RequiresEnv {
+		if !envNamePattern.MatchString(name) {
+			return fmt.Errorf("target %s signing.requires_env contains invalid name %q", target.ID, name)
+		}
+		if _, exists := seen[name]; exists {
+			return fmt.Errorf("target %s signing.requires_env duplicates %q", target.ID, name)
+		}
+		seen[name] = struct{}{}
+	}
+	switch signing.Verify {
+	case "":
+	case "codesign", "notarized":
+		if target.OS != "darwin" {
+			return fmt.Errorf("target %s signing.verify %q requires darwin", target.ID, signing.Verify)
+		}
+	case "authenticode":
+		if target.OS != "windows" {
+			return fmt.Errorf("target %s signing.verify %q requires windows", target.ID, signing.Verify)
+		}
+	default:
+		return fmt.Errorf("target %s signing.verify %q is unsupported", target.ID, signing.Verify)
+	}
+	if signing.Required && len(signing.Commands) == 0 && len(signing.PostCommands) == 0 {
+		return fmt.Errorf("target %s requires signing but declares no signing commands", target.ID)
+	}
+	return nil
 }
 
 func validatePlatform(target *Target) error {
@@ -370,6 +413,32 @@ func validateOutput(targetID string, output Output) error {
 func validatePackage(target *Target) error {
 	switch target.Package.Format {
 	case "zip", "tar.gz":
+		if len(target.Build.Outputs) == 0 {
+			return fmt.Errorf("target %s payload package requires at least one build output", target.ID)
+		}
+		if target.Package.Source != "" {
+			return fmt.Errorf("target %s package.source is only valid for native package formats", target.ID)
+		}
+	case "dmg":
+		if target.OS != "darwin" {
+			return fmt.Errorf("target %s dmg package requires darwin", target.ID)
+		}
+		if strings.TrimSpace(target.Package.Source) == "" {
+			return fmt.Errorf("target %s dmg package requires package.source", target.ID)
+		}
+		if len(target.Build.Outputs) > 0 {
+			return fmt.Errorf("target %s native package source cannot use build.outputs", target.ID)
+		}
+	case "msi":
+		if target.OS != "windows" {
+			return fmt.Errorf("target %s msi package requires windows", target.ID)
+		}
+		if strings.TrimSpace(target.Package.Source) == "" {
+			return fmt.Errorf("target %s msi package requires package.source", target.ID)
+		}
+		if len(target.Build.Outputs) > 0 {
+			return fmt.Errorf("target %s native package source cannot use build.outputs", target.ID)
+		}
 	default:
 		return fmt.Errorf("target %s has unsupported package format %q", target.ID, target.Package.Format)
 	}
@@ -378,6 +447,11 @@ func validatePackage(target *Target) error {
 	}
 	if err := validateRelativePath(target.Package.Entry, "package entry"); err != nil {
 		return fmt.Errorf("target %s: %w", target.ID, err)
+	}
+	if target.Package.Source != "" {
+		if err := validateRelativePath(target.Package.Source, "package source"); err != nil {
+			return fmt.Errorf("target %s: %w", target.ID, err)
+		}
 	}
 	if strings.ContainsAny(target.Package.Artifact, `/\`) {
 		return fmt.Errorf("target %s artifact must be a file name without path separators", target.ID)
@@ -394,6 +468,14 @@ func validateInstall(target *Target) error {
 	}
 	if err := validateRelativePath(target.Install.Entry, "install entry"); err != nil {
 		return fmt.Errorf("target %s: %w", target.ID, err)
+	}
+	if target.Install.MSIDirProperty != "" {
+		if target.Package.Format != "msi" {
+			return fmt.Errorf("target %s install.msi_dir_property is only valid for msi packages", target.ID)
+		}
+		if !envNamePattern.MatchString(target.Install.MSIDirProperty) {
+			return fmt.Errorf("target %s install.msi_dir_property %q is invalid", target.ID, target.Install.MSIDirProperty)
+		}
 	}
 	return nil
 }

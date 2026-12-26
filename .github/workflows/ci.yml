@@ -60,3 +60,20 @@ jobs:
           output="/tmp/installer-${GOOS}-${GOARCH}"
           if [ "$GOOS" = "windows" ]; then output="${output}.exe"; fi
           go build -trimpath -ldflags "-s -w -buildid=" -o "$output" ./cmd/installer
+
+  platform-test:
+    name: Test ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run tests
+        run: go test ./...

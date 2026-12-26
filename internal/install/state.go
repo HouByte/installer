@@ -116,6 +116,11 @@ func validateVersionRecord(record VersionRecord) error {
 	if record.PackageName == "" || record.Format == "" {
 		return fmt.Errorf("package name and format are required")
 	}
+	switch record.Format {
+	case "zip", "tar.gz", "dmg", "msi":
+	default:
+		return fmt.Errorf("unsupported package format %q", record.Format)
+	}
 	return nil
 }
 

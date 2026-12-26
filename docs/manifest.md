@@ -123,13 +123,15 @@ https://github.com/<owner>/<repo>/releases/download/<tag_prefix><version>/<artif
 | `INSTALLER_VERSION` | 已解析版本 |
 | `INSTALLER_WORK_DIR` | 发布工作目录 |
 | `INSTALLER_PAYLOAD_DIR` | 待打包的 payload 目录 |
+| `INSTALLER_ARTIFACT` | 当前最终产物路径；原生包以及 `signing.post_commands` 可用 |
 
 `toolchains` 是环境声明。`go@<version>` 和 `node@<version>` 会投影到复用工作流的矩阵字段；其他工具链（例如 `wails`）由清单里的前置构建步骤准备。
 
-`build.outputs` 把构建产物复制进归档的 `payload/`：
+`build.outputs` 把构建产物复制进归档的 `payload/`（仅 `zip` / `tar.gz` 打包格式）：
 
 - `from`：相对于产品仓库根目录的源文件或目录，可用 `${version}` 模板。
 - `to`：必须位于 `payload/` 下，不允许绝对路径和 `..`。
+- payload 打包格式至少需要一个 output；`dmg` / `msi` 原生包不使用 `build.outputs`。
 
 ### 构建时版本注入
 
@@ -143,31 +145,54 @@ https://github.com/<owner>/<repo>/releases/download/<tag_prefix><version>/<artif
 
 ### 打包
 
-- `format`：`zip` 或 `tar.gz`。
-- `artifact`：归档文件名模板，必须包含 `${version}`，不能包含目录分隔符。
-- `entry`：相对于 `payload/` 的主入口，安装后必须存在。
+- `format`：`zip`、`tar.gz`、`dmg` 或 `msi`。
+- `artifact`：产物文件名模板，必须包含 `${version}`，不能包含目录分隔符。
+- `entry`：主入口。payload 打包格式下是相对于 `payload/` 的路径；`dmg` 下是挂载卷里的路径（例如 `Flanker.app`）；`msi` 下是安装后的主入口（例如 `Flanker.exe`）。
+- `source`：原生包（`dmg` / `msi`）由产品 `build.steps` 产出的最终文件路径，相对产品仓库根目录，支持模板变量。`zip` / `tar.gz` 不允许设置 `source`；`dmg` / `msi` 必须设置。
 
-归档固定把 payload 放在 `payload/` 前缀下，避免不同产品对顶层目录布局作出隐式假设。
+`zip` / `tar.gz` 归档固定把 payload 放在 `payload/` 前缀下；`dmg` 由产品在 macOS runner 上用 `hdiutil` / create-dmg 生成，`msi` 由产品在 Windows runner 上用 WiX / NSIS / tauri bundler 生成。共享引擎只负责对产物计算哈希、封存元数据并发布。
+
+`dmg` 挂载后只把 `entry` 指向的目录/文件复制进版本缓存，再走现有目录事务；`msi` 由 Windows Installer (`msiexec`) 执行安装/修复/卸载，安装器负责下载、校验、调用原生引擎并记录状态，版本缓存里保存原始 MSI 文件。
 
 ### 安装
 
 - `root`：安装根目录，支持 `~`、`${VAR}` 和 `${VAR:-fallback}`。
 - `entry`：安装根目录中的主入口。
 - `data_dir`：用户数据目录。安装、升级、修复、回滚不会清理它。
+- `msi_dir_property`：仅 `msi` 允许。MSI 属性名（例如 `INSTALLDIR`）；设置后安装器会把 `root=<安装根目录>` 传给 `msiexec`，并在安装后校验 `root/entry` 存在。
 
 安装根目录必须是用户可写且可安全归产品所有的目录，不能是 `/`、用户主目录、卷根目录，也不能与状态目录或数据目录重叠。
 
-### 签名
+### 签名与公证
 
 ```yaml
 signing:
-  required: true
+  required: false
+  requires_env: [APPLE_CERTIFICATE, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID]
+  verify: notarized
   commands:
     - name: Sign macOS app
-      command: ["sh", "./scripts/sign-macos.sh", "payload/flanker.app"]
+      command: ["sh", "./scripts/sign-macos.sh"]
+  post_commands:
+    - name: Notarize and staple DMG
+      command: ["sh", "./scripts/notarize-macos.sh"]
 ```
 
-签发命令同样使用 argv，不经过 shell，也不执行命令模板插值。需要参数化的签名身份、证书密码、公证 profile 由产品自己的包装脚本读取环境变量。密钥、证书、公证 profile 和 token 只能来自产品环境的 secrets 或受控 runner，不能写入清单。`required: true` 时，缺少签名命令或签名失败都会中止发布。
+- `required`：`true` 时缺少凭据或签名步骤失败都会中止构建；`false` 时缺省凭据会跳过签名步骤。
+- `requires_env`：需要存在的环境变量名列表（只写名字，不写值）。任一变量为空时：`required: false` 跳过全部签名命令并记录 `verified: false`；`required: true` 直接失败。产品 CI 通过 secrets 注入同名环境变量即可。
+- `commands`：payload 打包格式在打包前执行（可对 `payload/` 内文件签名）；`dmg` / `msi` 在该阶段拿到已暂存的最终产物，路径由 `INSTALLER_ARTIFACT` 提供。
+- `post_commands`：最终产物生成之后、哈希与 `RELEASE.json` 之前执行，`INSTALLER_ARTIFACT` 指向最终产物路径，用于 `notarytool submit --wait` + `stapler staple` 或给 DMG/MSI 签名。
+- `verify`：安装期可选校验模式。`codesign`（macOS 校验代码签名）、`notarized`（额外用 `xcrun stapler validate` 校验公证票据；`dmg` 校验磁盘镜像上的票据，`zip` / `tar.gz` 校验入口 `.app` 上的票据，因此产物需要按常见做法先给 `.app` 公证并 staple，或对 DMG 本身完成公证并 staple）、`authenticode`（Windows `Get-AuthenticodeSignature` 校验）。未配置时安装器跳过校验；配置后校验失败则中止安装，不触碰现有安装。
+- `required: true` 时至少需要一条 `commands` 或 `post_commands`。
+
+签名命令同样使用 argv，不经过 shell，也不做模板插值。清单不保存任何证书、密码或 token；凭据只能来自产品仓库的 secrets 或受控 runner，由产品自己的包装脚本读取环境变量。复用工作流声明了可选的 Apple / Windows 签名 secret，产品调用时通过 `secrets: inherit` 或显式映射传入；未传时对应的签名步骤按 `requires_env` 规则跳过。
+
+复用工作流传入并暴露给构建步骤的可选环境变量：
+
+- Apple：`APPLE_CERTIFICATE`（base64 p12）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_KEYCHAIN_PASSWORD`、`APPLE_SIGNING_IDENTITY`（导入后可用）、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`、`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`。
+- Windows：`WINDOWS_CERTIFICATE`（base64 pfx）、`WINDOWS_CERTIFICATE_PASSWORD`、`WINDOWS_CERTIFICATE_PATH`（解码后的 pfx 临时路径）、`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_CODE_SIGNING_ACCOUNT`、`AZURE_CERTIFICATE_PROFILE`。
+
+macOS 证书导入使用临时 keychain，Windows 证书只在 runner 临时目录解码，签名材料在 job 结束时由 `if: always()` 清理步骤删除。
 
 ## 模板变量
 
@@ -175,6 +200,7 @@ signing:
 
 - `build.outputs.from` / `to`
 - `package.artifact`
+- `package.source`
 
 可用变量：
 

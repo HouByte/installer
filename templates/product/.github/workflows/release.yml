@@ -17,6 +17,8 @@ permissions:
 jobs:
   package:
     uses: HouByte/installer/.github/workflows/reusable-release.yml@main
+    # Signing/notarization secrets are optional: pass only what this product provides.
+    secrets: inherit
     with:
       manifest: release/product.yaml
       version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}

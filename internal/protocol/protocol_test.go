@@ -127,3 +127,34 @@ func TestChecksumsRoundTrip(t *testing.T) {
 		t.Fatal("expected unsafe checksum path to fail")
 	}
 }
+
+func TestReleaseValidateNativeFormats(t *testing.T) {
+	dmg := validRelease()
+	dmg.OS = "darwin"
+	dmg.Arch = "universal"
+	dmg.Package.Format = "dmg"
+	dmg.Package.Name = "demo.dmg"
+	dmg.Entrypoint = "Demo.app"
+	if err := dmg.Validate(); err != nil {
+		t.Fatalf("valid dmg release rejected: %v", err)
+	}
+	msi := validRelease()
+	msi.OS = "windows"
+	msi.Package.Format = "msi"
+	msi.Package.Name = "demo.msi"
+	msi.Entrypoint = "Demo.exe"
+	if err := msi.Validate(); err != nil {
+		t.Fatalf("valid msi release rejected: %v", err)
+	}
+	mismatch := validRelease()
+	mismatch.Package.Format = "dmg"
+	mismatch.Entrypoint = "Demo.app"
+	if err := mismatch.Validate(); err == nil {
+		t.Fatal("expected dmg release for linux to fail")
+	}
+	zip := validRelease()
+	zip.Entrypoint = "app"
+	if err := zip.Validate(); err == nil {
+		t.Fatal("expected zip entrypoint outside payload/ to fail")
+	}
+}

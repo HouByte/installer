@@ -1,0 +1,84 @@
+schema_version: 1
+
+product:
+  id: native-demo
+  name: Native Demo
+  publisher: HouByte
+  homepage: https://github.com/HouByte/native-demo
+
+version:
+  env: INSTALLER_VERSION
+
+channels:
+  - id: stable
+    default: true
+  - id: beta
+    prerelease: true
+
+release_source:
+  type: github
+  repository: HouByte/native-demo
+  tag_prefix: v
+
+targets:
+  - id: macos-universal
+    os: darwin
+    arch: universal
+    component: desktop
+    channels: [stable, beta]
+    build:
+      runner: macos-15
+      toolchains: [node@24]
+      steps:
+        - name: Build DMG
+          command: ["sh", "scripts/build-macos.sh"]
+    package:
+      format: dmg
+      entry: NativeDemo.app
+      artifact: native-demo-${version}-macos-universal.dmg
+      source: dist/native-demo-${version}-macos-universal.dmg
+    install:
+      root: ~/Applications/NativeDemo
+      entry: NativeDemo.app
+      data_dir: ~/Library/Application Support/native-demo
+    signing:
+      required: false
+      requires_env:
+        - APPLE_CERTIFICATE
+        - APPLE_CERTIFICATE_PASSWORD
+        - APPLE_ID
+        - APPLE_PASSWORD
+        - APPLE_TEAM_ID
+      verify: notarized
+      post_commands:
+        - name: Notarize and staple DMG
+          command: ["sh", "scripts/macos-notarize.sh"]
+  - id: windows-amd64
+    os: windows
+    arch: amd64
+    component: desktop
+    channels: [stable, beta]
+    build:
+      runner: windows-2022
+      steps:
+        - name: Build MSI
+          command: ["powershell", "-File", "scripts/build-windows.ps1"]
+    package:
+      format: msi
+      entry: NativeDemo.exe
+      artifact: native-demo-${version}-windows-amd64.msi
+      source: dist/native-demo-${version}-windows-amd64.msi
+    install:
+      root: ${LOCALAPPDATA}/Programs/NativeDemo
+      entry: NativeDemo.exe
+      data_dir: ${APPDATA}/native-demo
+      msi_dir_property: INSTALLDIR
+    signing:
+      required: false
+      requires_env:
+        - WINDOWS_CERTIFICATE
+        - WINDOWS_CERTIFICATE_PASSWORD
+      verify: authenticode
+      post_commands:
+        - name: Sign MSI
+          command: ["powershell", "-File", "scripts/windows-sign.ps1"]
