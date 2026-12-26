@@ -231,16 +231,17 @@ on:
 
 jobs:
   package:
-    uses: HouByte/installer/.github/workflows/reusable-release.yml@main
+    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.1
     # 可选：把产品仓库的签名/公证 secrets 传给共享工作流；没有则不传
     secrets: inherit
     with:
       manifest: release/product.yaml
+      installer-ref: v0.0.1
       version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist
 ```
 
-共享工作流会从 tag 或 `version` 输入解析版本，注入 `INSTALLER_VERSION` 和构建命令模板，再根据清单生成目标矩阵，在对应平台 runner 上构建、打包、运行可选的签名/公证阶段、校验产物，并生成更新源或发布包。产品不需要提交版本号。生产环境建议把 `@main` 固定为发布 tag。
+共享工作流会从 tag 或 `version` 输入解析版本，注入 `INSTALLER_VERSION` 和构建命令模板，再根据清单生成目标矩阵，在对应平台 runner 上构建、打包、运行可选的签名/公证阶段、校验产物，并生成更新源或发布包。产品不需要提交版本号。工作流 `uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.1`），升级安装器时同步修改。
 
 ### 3. 签名、公证与发布（可选但内建支持）
 
