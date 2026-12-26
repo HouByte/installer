@@ -6,7 +6,7 @@ import (
 )
 
 func TestExpandPath(t *testing.T) {
-	home := filepath.Join(string(filepath.Separator), "home", "tester")
+	home := t.TempDir()
 	env := map[string]string{"APPDATA": filepath.Join(home, "AppData", "Roaming")}
 	getenv := func(key string) string { return env[key] }
 
@@ -16,7 +16,7 @@ func TestExpandPath(t *testing.T) {
 	}{
 		{"~/Applications/App", filepath.Join(home, "Applications", "App")},
 		{"${APPDATA}/App", filepath.Join(home, "AppData", "Roaming", "App")},
-		{"${MISSING:-/opt/app}", "/opt/app"},
+		{"${MISSING:-~/fallback}", filepath.Join(home, "fallback")},
 	}
 	for _, tc := range cases {
 		got, err := ExpandPath(tc.input, home, getenv)
