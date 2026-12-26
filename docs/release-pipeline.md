@@ -34,7 +34,7 @@
 
 版本解析只在 `plan` job 执行一次，并通过 job output 传给所有构建和最终校验步骤。产品配置只声明 `product.yaml` 中的 version 来源/版本文件和构建命令，不需要自己解析 tag、比较版本或维护发布脚本。
 
-工作流本身不保存任何产品凭据，也不默认发布 GitHub Release。默认的复用工作流只请求 `contents: read`，在共享 runner 上完成构建、打包、封存和校验；需要签名凭据的步骤放在产品仓库自己的受控环境中。当前内置发布来源为 GitHub Releases，后续来源通过 provider 扩展。产品仓库的调用入口负责：
+复用工作流接收可选的签名 / 公证 secret（Apple Developer ID 证书与公证凭据、Windows 证书、Azure Trusted Signing 凭据），全部为 `required: false`：产品通过 `secrets: inherit` 或显式映射提供时，`build` job 会导入证书并把环境传给 `release build` 的签名阶段；未提供时由清单的 `signing.requires_env` / `required` 决定跳过还是失败。工作流不保存任何产品凭据，也不默认发布 GitHub Release。默认的复用工作流只请求 `contents: read`，在共享 runner 上完成构建、打包、封存和校验；需要签名凭据的步骤放在产品仓库自己的受控环境中。当前内置发布来源为 GitHub Releases，后续来源通过 provider 扩展。产品仓库的调用入口负责：
 
 1. 调用复用工作流，传入 `manifest` 路径；tag 发布会自动解析 tag 中的版本，手动触发可传 `version`。
 2. 在受控环境执行产品签名 / 公证，把已签名产物交给共享校验步骤。
@@ -55,8 +55,8 @@ Flanker 现有 `scripts/package-release.sh` 和内置安装器暂时作为迁移
 
 第一阶段验证矩阵：
 
-- macOS universal：Wails `.app` 构建、签名/公证（由 Flanker 环境完成）、产物校验和启动冒烟。
-- Windows amd64：Wails 可执行文件构建、Authenticode 签名（由 Flanker 环境完成）、启动冒烟。
+- macOS universal：Wails `.app` 构建、签名/公证（由 Flanker 环境完成）、DMG 产物与更新元数据、启动冒烟。
+- Windows amd64：Wails 可执行文件构建、Authenticode 签名（由 Flanker 环境完成）、MSI 产物与更新元数据、启动冒烟。
 - Linux amd64：Flanker server 构建、服务和备份/恢复冒烟。
 
 真正涉及系统级目录、卸载注册表和驱动服务的测试，不在普通 GitHub runner 上直接改宿主环境，而是放进临时目录或受控虚拟机。

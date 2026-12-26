@@ -372,8 +372,12 @@ func ValidateForTarget(m *manifest.Manifest, target *manifest.Target, release pr
 	if release.Package.Name != expectedArtifact || release.Package.Format != target.Package.Format {
 		return fmt.Errorf("package does not match manifest artifact %q / %s", expectedArtifact, target.Package.Format)
 	}
-	if release.Entrypoint != "payload/"+target.Package.Entry {
-		return fmt.Errorf("entrypoint %q does not match manifest entry %q", release.Entrypoint, "payload/"+target.Package.Entry)
+	expectedEntrypoint := "payload/" + target.Package.Entry
+	if target.Package.Format == "dmg" || target.Package.Format == "msi" {
+		expectedEntrypoint = target.Package.Entry
+	}
+	if release.Entrypoint != expectedEntrypoint {
+		return fmt.Errorf("entrypoint %q does not match manifest entry %q", release.Entrypoint, expectedEntrypoint)
 	}
 	requiredSigning := target.Signing != nil && target.Signing.Required
 	if release.Signing.Required != requiredSigning {

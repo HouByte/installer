@@ -61,7 +61,9 @@ payload/
 - `version` 必须是合法 SemVer。
 - `package.sha256` 必须是 64 位小写十六进制。
 - `package.name` 只能是文件名，不允许路径。
-- `entrypoint` 必须位于 `payload/` 下。
+- `package.format` 允许 `zip`、`tar.gz`、`dmg`、`msi`；`dmg` 仅用于 `darwin`，`msi` 仅用于 `windows`。
+- `entrypoint`：`zip` / `tar.gz` 必须位于 `payload/` 下；`dmg` 是挂载卷里的入口路径（如 `Flanker.app`）；`msi` 是安装后的主入口（如 `Flanker.exe`）。
+- `signing.required` 必须与清单一致；`signing.verified` 只在签名/公证步骤实际执行成功时为 `true`（缺少可选凭据而跳过时为 `false`）。
 - `commit.sha` 为 40 位小写十六进制时才能用于可追溯发布。
 
 对现有 Flanker `RELEASE.json` 的迁移方式是：保留原有 `version`、`component`、`os`、`arch`、`artifact_sha256` 等事实来源，由共享 `finalize` 生成标准包结构和校验和；迁移完成后以标准格式为唯一发布元数据。

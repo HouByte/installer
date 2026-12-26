@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,9 @@ func (e *Engine) Uninstall(opts UninstallOptions) error {
 	installRoot, dataDir, err := e.resolveTargetPaths(target)
 	if err != nil {
 		return err
+	}
+	if state.Current.Format == "msi" {
+		return e.uninstallMSI(context.Background(), state, target, dataDir, opts.PurgeData)
 	}
 	if err := ensureNotSymlink(installRoot); err != nil {
 		return err

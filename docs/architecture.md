@@ -107,7 +107,7 @@ dist/update-<channel>.json
 - 系统集成适配器：负责快捷方式、协议注册、文件关联、后台服务登记。
 - 签名验证适配器：负责 Windows Authenticode、macOS codesign / notarization、其他平台签名验证。
 
-首个版本只实现 `zip`、`tar.gz` 和目录级暂存替换。DMG、PKG、MSI、NSIS 等原生格式作为后续适配器接入，复用同一份清单、元数据和事务协议。
+当前实现 `zip`、`tar.gz`、`dmg` 和 `msi`：前两者与 `dmg` 解包后复用目录级暂存替换事务；`msi` 委托 `msiexec` 执行原生生命周期。PKG、NSIS 等其余原生格式作为后续适配器接入，复用同一份清单和元数据协议。签名与公证能力通过清单 `signing` 阶段钩子和安装期可选校验内建在共享引擎中，凭据由产品 CI 提供。
 
 ## 模板与 Flanker 迁移
 

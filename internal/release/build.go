@@ -31,7 +31,8 @@ type BuildOptions struct {
 	Stderr      io.Writer
 }
 
-// Build runs manifest steps, maps outputs into payload/, packages the target, and writes metadata.
+// Build runs manifest steps, maps outputs into payload/ or consumes a native package source,
+// runs optional signing/notarization hooks, packages the target, and writes metadata.
 func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 	target, ok := m.Target(opts.TargetID)
 	if !ok {
@@ -111,56 +112,46 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 		return nil, fmt.Errorf("restore version file: %w", restoreErr)
 	}
 
-	for _, output := range target.Build.Outputs {
-		from, err := manifest.RenderTemplate(output.From, vars)
-		if err != nil {
-			return nil, fmt.Errorf("render build output from %q: %w", output.From, err)
-		}
-		to, err := manifest.RenderTemplate(output.To, vars)
-		if err != nil {
-			return nil, fmt.Errorf("render build output to %q: %w", output.To, err)
-		}
-		source, err := secureExistingJoin(root, filepath.FromSlash(from))
-		if err != nil {
-			return nil, fmt.Errorf("build output from %q: %w", from, err)
-		}
-		relativeTo := strings.TrimPrefix(to, "payload/")
-		dest, err := secureJoin(payloadDir, filepath.FromSlash(relativeTo))
-		if err != nil {
-			return nil, fmt.Errorf("build output to %q: %w", to, err)
-		}
-		if _, err := os.Lstat(dest); err == nil {
-			return nil, fmt.Errorf("build output %q collides with an existing payload entry", to)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("inspect payload destination %s: %w", dest, err)
-		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-			return nil, fmt.Errorf("create payload output parent: %w", err)
-		}
-		if err := archive.CopyTree(source, dest); err != nil {
-			return nil, fmt.Errorf("copy build output %s to payload: %w", source, err)
-		}
-	}
-
-	entryPath, err := secureJoin(payloadDir, filepath.FromSlash(target.Package.Entry))
-	if err != nil {
-		return nil, fmt.Errorf("package entry: %w", err)
-	}
-	if _, err := os.Lstat(entryPath); err != nil {
-		return nil, fmt.Errorf("package entry %q is missing from payload: %w", target.Package.Entry, err)
-	}
-
-	signingVerified := false
-	if target.Signing != nil && len(target.Signing.Commands) > 0 {
-		for _, step := range target.Signing.Commands {
-			if err := runCommand(step, work, baseEnv, nil, opts.Stdout, opts.Stderr); err != nil {
-				return nil, fmt.Errorf("signing step %q: %w", step.Name, err)
+	native := isNativeFormat(target.Package.Format)
+	if !native {
+		for _, output := range target.Build.Outputs {
+			from, err := manifest.RenderTemplate(output.From, vars)
+			if err != nil {
+				return nil, fmt.Errorf("render build output from %q: %w", output.From, err)
+			}
+			to, err := manifest.RenderTemplate(output.To, vars)
+			if err != nil {
+				return nil, fmt.Errorf("render build output to %q: %w", output.To, err)
+			}
+			source, err := secureExistingJoin(root, filepath.FromSlash(from))
+			if err != nil {
+				return nil, fmt.Errorf("build output from %q: %w", from, err)
+			}
+			relativeTo := strings.TrimPrefix(to, "payload/")
+			dest, err := secureJoin(payloadDir, filepath.FromSlash(relativeTo))
+			if err != nil {
+				return nil, fmt.Errorf("build output to %q: %w", to, err)
+			}
+			if _, err := os.Lstat(dest); err == nil {
+				return nil, fmt.Errorf("build output %q collides with an existing payload entry", to)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("inspect payload destination %s: %w", dest, err)
+			}
+			if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+				return nil, fmt.Errorf("create payload output parent: %w", err)
+			}
+			if err := archive.CopyTree(source, dest); err != nil {
+				return nil, fmt.Errorf("copy build output %s to payload: %w", source, err)
 			}
 		}
-		signingVerified = true
-	}
-	if target.Signing != nil && target.Signing.Required && !signingVerified {
-		return nil, fmt.Errorf("target %s requires signing but no signing command succeeded", target.ID)
+
+		entryPath, err := secureJoin(payloadDir, filepath.FromSlash(target.Package.Entry))
+		if err != nil {
+			return nil, fmt.Errorf("package entry: %w", err)
+		}
+		if _, err := os.Lstat(entryPath); err != nil {
+			return nil, fmt.Errorf("package entry %q is missing from payload: %w", target.Package.Entry, err)
+		}
 	}
 
 	artifactName, err := manifest.RenderTemplate(target.Package.Artifact, vars)
@@ -180,12 +171,74 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 	}
 	defer os.RemoveAll(tmpTarget)
 	if err := os.Chmod(tmpTarget, 0o700); err != nil {
-		return nil, fmt.Errorf("secure target directory: %w", err)
+		return nil, fmt.Errorf("secure temporary target directory: %w", err)
 	}
 	artifactPath := filepath.Join(tmpTarget, artifactName)
-	if err := archive.PackDirectory(work, artifactPath, target.Package.Format); err != nil {
-		return nil, fmt.Errorf("package %s: %w", target.ID, err)
+
+	signingActive := target.Signing != nil && (len(target.Signing.Commands) > 0 || len(target.Signing.PostCommands) > 0)
+	if signingActive && len(target.Signing.RequiresEnv) > 0 {
+		missing := missingEnvironment(target.Signing.RequiresEnv, baseEnv)
+		if len(missing) > 0 {
+			if target.Signing.Required {
+				return nil, fmt.Errorf("target %s requires signing but missing environment: %s", target.ID, strings.Join(missing, ", "))
+			}
+			signingActive = false
+		}
 	}
+	signingEnv := append([]string(nil), baseEnv...)
+	if native {
+		// Native packages are produced by product build steps; signing hooks operate on the staged artifact.
+		sourcePath, err := manifest.RenderTemplate(target.Package.Source, vars)
+		if err != nil {
+			return nil, fmt.Errorf("render package source: %w", err)
+		}
+		source, err := secureExistingJoin(root, filepath.FromSlash(sourcePath))
+		if err != nil {
+			return nil, fmt.Errorf("package source %q: %w", sourcePath, err)
+		}
+		info, err := os.Lstat(source)
+		if err != nil {
+			return nil, fmt.Errorf("package source %q: %w", sourcePath, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("package source %q must be a regular file", sourcePath)
+		}
+		if err := archive.CopyTree(source, artifactPath); err != nil {
+			return nil, fmt.Errorf("stage native package %s: %w", sourcePath, err)
+		}
+	}
+
+	artifactEnv := append(append([]string(nil), signingEnv...), "INSTALLER_ARTIFACT="+artifactPath)
+	if signingActive {
+		phaseEnv := signingEnv
+		if native {
+			phaseEnv = artifactEnv
+		}
+		for _, step := range target.Signing.Commands {
+			if err := runCommand(step, work, phaseEnv, nil, opts.Stdout, opts.Stderr); err != nil {
+				return nil, fmt.Errorf("signing step %q: %w", step.Name, err)
+			}
+		}
+	}
+
+	if !native {
+		if err := archive.PackDirectory(work, artifactPath, target.Package.Format); err != nil {
+			return nil, fmt.Errorf("package %s: %w", target.ID, err)
+		}
+	}
+
+	if signingActive {
+		for _, step := range target.Signing.PostCommands {
+			if err := runCommand(step, work, artifactEnv, nil, opts.Stdout, opts.Stderr); err != nil {
+				return nil, fmt.Errorf("post-signing step %q: %w", step.Name, err)
+			}
+		}
+	}
+	signingVerified := signingActive
+	if target.Signing != nil && target.Signing.Required && !signingVerified {
+		return nil, fmt.Errorf("target %s requires signing but signing did not run", target.ID)
+	}
+
 	artifactHash, err := archive.HashFile(artifactPath)
 	if err != nil {
 		return nil, err
@@ -203,6 +256,10 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 		buildInfo = nil
 	}
 
+	entrypoint := "payload/" + target.Package.Entry
+	if native {
+		entrypoint = target.Package.Entry
+	}
 	release := &protocol.Release{
 		SchemaVersion: protocol.SchemaVersion,
 		ProductID:     m.Product.ID,
@@ -217,7 +274,7 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 			SHA256: artifactHash,
 			Size:   artifactInfo.Size(),
 		},
-		Entrypoint: "payload/" + target.Package.Entry,
+		Entrypoint: entrypoint,
 		Commit:     *commit,
 		BuiltAt:    time.Now().UTC().Format(time.RFC3339),
 		Build:      buildInfo,
@@ -253,6 +310,26 @@ func Build(m *manifest.Manifest, opts BuildOptions) (*protocol.Release, error) {
 		return nil, fmt.Errorf("commit target directory %s: %w", finalDir, err)
 	}
 	return release, nil
+}
+
+func isNativeFormat(format string) bool {
+	return format == "dmg" || format == "msi"
+}
+
+func missingEnvironment(names []string, env []string) []string {
+	values := make(map[string]string, len(env))
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			values[key] = value
+		}
+	}
+	var missing []string
+	for _, name := range names {
+		if strings.TrimSpace(values[name]) == "" {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 func runCommand(step manifest.Command, baseDir string, baseEnv []string, vars map[string]string, stdout, stderr io.Writer) error {

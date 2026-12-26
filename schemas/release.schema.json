@@ -35,12 +35,12 @@
       "required": ["name", "format", "sha256", "size"],
       "properties": {
         "name": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" },
-        "format": { "enum": ["zip", "tar.gz"] },
+        "format": { "enum": ["zip", "tar.gz", "dmg", "msi"] },
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "size": { "type": "integer", "minimum": 1 }
       }
     },
-    "entrypoint": { "type": "string", "pattern": "^payload/.+" },
+    "entrypoint": { "type": "string", "minLength": 1 },
     "commit": {
       "type": "object",
       "additionalProperties": false,

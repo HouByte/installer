@@ -17,7 +17,7 @@
 | 预下载并通知应用“更新已准备好” | 未实现 |
 | helper 等待应用退出、替换后重启 | 未实现 |
 | 重启后向应用回传更新结果 | 未实现 |
-| macOS codesign / Windows Authenticode 强制校验 | 未实现 |
+| macOS codesign / Windows Authenticode 校验 | 可选启用（清单 `signing.verify`）；未配置时跳过 |
 
 当前 Flanker 项目自身也还没有接入应用内 updater；它现有的发布脚本和内置安装器仍按迁移期资产处理。
 
@@ -52,7 +52,7 @@
 - `prepare` / 预下载并校验，返回准备好的 release 元数据。
 - `update.progress` 等 NDJSON 进度事件回调。
 - `--wait-pid`、超时中止、`--relaunch` 和 `update-result.json` 写入。
-- 平台签名强制校验和 Windows Restart Manager 兜底。
+- Windows Restart Manager 兜底。
 
 ## Flanker 已有的退出基础
 
@@ -177,7 +177,7 @@ Flanker 的数据库迁移仍由 Flanker 自己在新版本启动时执行，不
 2. **安装器**：增加 `--wait-pid`、`--relaunch`、结果文件写入和超时。
 3. **Flanker**：携带 helper 与清单，接入 updater 后端和 Wails 进度事件。
 4. **Flanker**：前端增加更新确认、进度和结果提示。
-5. **安全加固**：接入 macOS codesign / notarization 与 Windows Authenticode 验证。
+5. **安全加固**：在 Flanker 清单启用 `signing.verify`（macOS `codesign` / `notarized`，Windows `authenticode`），并在产品发布环境提供签名/公证凭据。
 6. **外部更新兜底**：评估 Windows Restart Manager，用于非应用内触发的更新。
 
 在第 1、2 步完成前，Flanker 只能使用当前的外部 CLI 更新；不能宣称支持应用内进度或“更新已准备好”通知。

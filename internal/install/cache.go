@@ -75,18 +75,11 @@ func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Targe
 	if actualSHA != expectedSHA {
 		return "", fmt.Errorf("archive sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
 	}
-	extractDir := filepath.Join(work, "extracted")
-	if _, err := archive.Extract(archivePath, target.Package.Format, extractDir); err != nil {
-		return "", fmt.Errorf("extract package: %w", err)
-	}
-	entries, err := os.ReadDir(extractDir)
+	payloadStage, err := e.stagePayload(ctx, archivePath, target, work)
 	if err != nil {
-		return "", fmt.Errorf("inspect extracted package: %w", err)
+		return "", err
 	}
-	if len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "payload" {
-		return "", fmt.Errorf("archive must contain exactly one top-level payload/ directory")
-	}
-	payloadEntry := filepath.Join(extractDir, "payload", filepath.FromSlash(target.Package.Entry))
+	payloadEntry := filepath.Join(payloadStage, filepath.FromSlash(target.Package.Entry))
 	if info, err := os.Lstat(payloadEntry); err != nil {
 		return "", fmt.Errorf("package entry %q is missing: %w", target.Package.Entry, err)
 	} else if info.Mode()&os.ModeSymlink != 0 {
@@ -104,7 +97,7 @@ func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Targe
 		return "", fmt.Errorf("secure cache staging directory: %w", err)
 	}
 	payloadDir := filepath.Join(tmpCache, "payload")
-	if err := archive.CopyTree(filepath.Join(extractDir, "payload"), payloadDir); err != nil {
+	if err := archive.CopyTree(payloadStage, payloadDir); err != nil {
 		return "", fmt.Errorf("cache payload: %w", err)
 	}
 	checksums, err := hashTree(payloadDir)
@@ -133,6 +126,32 @@ func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Targe
 	return verified, nil
 }
 
+func (e *Engine) stagePayload(ctx context.Context, archivePath string, target *manifest.Target, work string) (string, error) {
+	switch target.Package.Format {
+	case "zip", "tar.gz":
+		extractDir := filepath.Join(work, "extracted")
+		if _, err := archive.Extract(archivePath, target.Package.Format, extractDir); err != nil {
+			return "", fmt.Errorf("extract package: %w", err)
+		}
+		entries, err := os.ReadDir(extractDir)
+		if err != nil {
+			return "", fmt.Errorf("inspect extracted package: %w", err)
+		}
+		if len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "payload" {
+			return "", fmt.Errorf("archive must contain exactly one top-level payload/ directory")
+		}
+		return filepath.Join(extractDir, "payload"), nil
+	case "dmg":
+		payloadStage := filepath.Join(work, "payload-stage")
+		if err := e.extractDMG(ctx, archivePath, target, payloadStage); err != nil {
+			return "", err
+		}
+		return payloadStage, nil
+	default:
+		return "", fmt.Errorf("unsupported payload package format %q", target.Package.Format)
+	}
+}
+
 func (e *Engine) verifyCache(cacheDir string, target *manifest.Target, expected *cacheRecord) (string, error) {
 	data, err := os.ReadFile(filepath.Join(cacheDir, "record.json"))
 	if err != nil {
@@ -146,6 +165,9 @@ func (e *Engine) verifyCache(cacheDir string, target *manifest.Target, expected 
 	}
 	if record.TargetID != target.ID || record.Version == "" {
 		return "", fmt.Errorf("cache record target or version mismatch")
+	}
+	if record.Format != target.Package.Format {
+		return "", fmt.Errorf("cache record format %q does not match target format %q", record.Format, target.Package.Format)
 	}
 	if expected != nil {
 		if record.Version != expected.Version || record.TargetID != expected.TargetID || record.ArchiveSHA256 != expected.ArchiveSHA256 || record.Format != expected.Format || record.PackageName != expected.PackageName {

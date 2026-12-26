@@ -31,7 +31,15 @@ installer status    --manifest ...
         record.json
 ```
 
-状态文件记录当前版本、上一个版本、目标、归档 SHA-256 和安装时间。版本缓存保存已经校验并解包的 payload，用于离线修复和回滚。事务备份目录与安装根目录同级，成功后即删除，不进入对象状态目录。
+状态文件记录当前版本、上一个版本、目标、归档 SHA-256、格式和安装时间。版本缓存保存已经校验并解包的 payload（`zip` / `tar.gz` / `dmg`）或原始 MSI 文件（`msi`），用于离线修复和回滚。事务备份目录与安装根目录同级，成功后即删除，不进入对象状态目录。
+
+包格式与生命周期：
+
+- `zip` / `tar.gz`：解包后走暂存替换事务。
+- `dmg`：`hdiutil attach -nobrowse -readonly` 挂载，只复制清单 `entry` 指向的目录/文件到缓存，随后 detach；之后与 zip 完全相同的暂存替换、回滚、修复、卸载流程。要求 macOS 主机。
+- `msi`：安装器下载并校验 MSI，可选 Authenticode 校验后委托 `msiexec /i ... /qn /norestart` 安装；修复用 `REINSTALL=ALL REINSTALLMODE=vomus`，卸载用 `msiexec /x`，回滚为卸载当前版本后安装缓存中的上一版（失败时尝试恢复当前版本）。事务由 Windows Installer 负责，安装器记录版本、哈希与缓存路径。要求 Windows 主机。
+
+当清单配置了 `signing.verify` 时，安装/升级/修复/回滚前会校验缓存里的入口（`codesign` / `stapler` 或 Authenticode）；校验失败直接失败，不触碰现有安装。未配置时跳过校验。
 
 默认状态根目录：
 

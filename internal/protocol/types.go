@@ -108,6 +108,23 @@ func (r Release) Validate() error {
 	}
 	switch r.Package.Format {
 	case "zip", "tar.gz":
+		if !strings.HasPrefix(r.Entrypoint, "payload/") || !safeRelative(strings.TrimPrefix(r.Entrypoint, "payload/")) {
+			return fmt.Errorf("entrypoint %q must be a safe path under payload/", r.Entrypoint)
+		}
+	case "dmg":
+		if r.OS != "darwin" {
+			return fmt.Errorf("dmg package requires darwin, got %q", r.OS)
+		}
+		if !safeRelative(r.Entrypoint) {
+			return fmt.Errorf("entrypoint %q must be a safe relative path", r.Entrypoint)
+		}
+	case "msi":
+		if r.OS != "windows" {
+			return fmt.Errorf("msi package requires windows, got %q", r.OS)
+		}
+		if !safeRelative(r.Entrypoint) {
+			return fmt.Errorf("entrypoint %q must be a safe relative path", r.Entrypoint)
+		}
 	default:
 		return fmt.Errorf("unsupported package format %q", r.Package.Format)
 	}
@@ -116,9 +133,6 @@ func (r Release) Validate() error {
 	}
 	if r.Package.Size <= 0 {
 		return fmt.Errorf("package size must be positive")
-	}
-	if !strings.HasPrefix(r.Entrypoint, "payload/") || !safeRelative(strings.TrimPrefix(r.Entrypoint, "payload/")) {
-		return fmt.Errorf("entrypoint %q must be a safe path under payload/", r.Entrypoint)
 	}
 	if !shaPattern.MatchString(r.Commit.SHA) {
 		return fmt.Errorf("commit.sha must be 40 lowercase hexadecimal characters")

@@ -27,6 +27,7 @@ type Engine struct {
 	HTTPClient *http.Client
 	Stdout     io.Writer
 	Stderr     io.Writer
+	Exec       ExecFunc
 }
 
 // EngineOptions overrides host-dependent behavior for tests and controlled environments.
@@ -39,6 +40,7 @@ type EngineOptions struct {
 	HTTPClient *http.Client
 	Stdout     io.Writer
 	Stderr     io.Writer
+	Exec       ExecFunc
 }
 
 // NewEngine creates a lifecycle engine with host defaults.
@@ -91,6 +93,7 @@ func NewEngine(m *manifest.Manifest, opts EngineOptions) (*Engine, error) {
 		HTTPClient: opts.HTTPClient,
 		Stdout:     opts.Stdout,
 		Stderr:     opts.Stderr,
+		Exec:       opts.Exec,
 	}
 	if engine.Stdout == nil {
 		engine.Stdout = io.Discard
@@ -159,8 +162,14 @@ func (e *Engine) Install(ctx context.Context, opts InstallOptions) (*State, erro
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("inspect install root %s: %w", installRoot, err)
 	}
+	if target.Package.Format == "msi" {
+		return e.installMSI(ctx, target, opts.Version, opts.Archive, opts.SHA256, installRoot)
+	}
 	payloadDir, err := e.ensureCachedPayload(ctx, target, opts.Version, opts.Archive, opts.SHA256)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.verifyCachedPayloadSignature(ctx, target, payloadDir); err != nil {
 		return nil, err
 	}
 	record := VersionRecord{
@@ -212,8 +221,14 @@ func (e *Engine) Update(ctx context.Context, opts UpdateOptions) (*State, error)
 	if err != nil {
 		return nil, err
 	}
+	if target.Package.Format == "msi" {
+		return e.updateMSI(ctx, current, target, opts.Version, opts.Archive, opts.SHA256, installRoot)
+	}
 	payloadDir, err := e.ensureCachedPayload(ctx, target, opts.Version, opts.Archive, opts.SHA256)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.verifyCachedPayloadSignature(ctx, target, payloadDir); err != nil {
 		return nil, err
 	}
 	record := VersionRecord{
@@ -250,6 +265,9 @@ func (e *Engine) Repair(opts RepairOptions) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
+	if target.Package.Format == "msi" {
+		return e.repairMSI(current, target, installRoot)
+	}
 	cacheDir := e.cacheDir(current.Current.Version, target.ID)
 	payloadDir, err := e.verifyCache(cacheDir, target, &cacheRecord{
 		Version:       current.Current.Version,
@@ -260,6 +278,9 @@ func (e *Engine) Repair(opts RepairOptions) (*State, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("verify cached version %s for repair: %w", current.Current.Version, err)
+	}
+	if err := e.verifyCachedPayloadSignature(context.Background(), target, payloadDir); err != nil {
+		return nil, err
 	}
 	nextState := *current
 	return e.replacePayload(target, installRoot, payloadDir, nextState)
@@ -285,6 +306,9 @@ func (e *Engine) Rollback(opts RollbackOptions) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
+	if target.Package.Format == "msi" {
+		return e.rollbackMSI(current, target, installRoot)
+	}
 	cacheDir := e.cacheDir(current.Previous.Version, target.ID)
 	payloadDir, err := e.verifyCache(cacheDir, target, &cacheRecord{
 		Version:       current.Previous.Version,
@@ -295,6 +319,9 @@ func (e *Engine) Rollback(opts RollbackOptions) (*State, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("verify cached previous version %s for rollback: %w", current.Previous.Version, err)
+	}
+	if err := e.verifyCachedPayloadSignature(context.Background(), target, payloadDir); err != nil {
+		return nil, err
 	}
 	oldCurrent := current.Current
 	nextState := *current

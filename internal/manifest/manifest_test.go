@@ -245,3 +245,87 @@ func TestValidateRejectsUnknownBuildCommandTemplate(t *testing.T) {
 		t.Fatal("expected unknown build command template variable to fail validation")
 	}
 }
+
+func TestLoadNativeFixture(t *testing.T) {
+	m, err := Load("../../tests/fixtures/native-product/release/product.yaml")
+	if err != nil {
+		t.Fatalf("load native fixture: %v", err)
+	}
+	if len(m.Targets) != 2 {
+		t.Fatalf("targets = %d, want 2", len(m.Targets))
+	}
+	mac, ok := m.Target("macos-universal")
+	if !ok || mac.Package.Format != "dmg" || mac.Package.Source == "" || mac.Signing == nil || mac.Signing.Verify != "notarized" {
+		t.Fatalf("unexpected macOS target: %+v", mac)
+	}
+	win, ok := m.Target("windows-amd64")
+	if !ok || win.Package.Format != "msi" || win.Install.MSIDirProperty != "INSTALLDIR" || win.Signing == nil || win.Signing.Verify != "authenticode" {
+		t.Fatalf("unexpected Windows target: %+v", win)
+	}
+}
+
+func TestValidateRejectsNativePackageWithoutSource(t *testing.T) {
+	m, err := Load("../../tests/fixtures/native-product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Targets[0].Package.Source = ""
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected dmg package without source to fail")
+	}
+}
+
+func TestValidateRejectsNativePackageOutputs(t *testing.T) {
+	m, err := Load("../../tests/fixtures/native-product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Targets[0].Build.Outputs = []Output{{From: "build/app", To: "payload/app"}}
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected native package with build outputs to fail")
+	}
+}
+
+func TestValidateRejectsPayloadPackageWithoutOutputs(t *testing.T) {
+	m, err := Load("../../templates/product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Targets[0].Build.Outputs = nil
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected payload package without build outputs to fail")
+	}
+}
+
+func TestValidateRejectsVerifyModeOnWrongPlatform(t *testing.T) {
+	m, err := Load("../../tests/fixtures/native-product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Targets[0].Signing.Verify = "authenticode"
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected authenticode verification on darwin to fail")
+	}
+}
+
+func TestValidateRejectsInvalidRequiresEnv(t *testing.T) {
+	m, err := Load("../../tests/fixtures/native-product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Targets[0].Signing.RequiresEnv = []string{"lowercase"}
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected invalid requires_env name to fail")
+	}
+}
+
+func TestValidateRejectsMSIPropertyOnOtherFormats(t *testing.T) {
+	data, err := os.ReadFile("../../templates/product/release/product.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modified := strings.Replace(string(data), "    install:\n", "    install:\n      msi_dir_property: INSTALLDIR\n", 1)
+	if _, err := LoadBytes([]byte(modified)); err == nil {
+		t.Fatal("expected msi_dir_property on non-msi target to fail")
+	}
+}

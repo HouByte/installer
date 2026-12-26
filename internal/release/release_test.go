@@ -62,6 +62,28 @@ func TestHelperProcess(t *testing.T) {
 			os.Exit(4)
 		}
 		os.Exit(0)
+	case "record_env":
+		path := os.Getenv("FIXTURE_OUTPUT")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			os.Exit(3)
+		}
+		if err := os.WriteFile(path, []byte(os.Getenv("FIXTURE_VALUE")), 0o600); err != nil {
+			os.Exit(4)
+		}
+		os.Exit(0)
+	case "append_artifact":
+		file, err := os.OpenFile(os.Getenv("INSTALLER_ARTIFACT"), os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			os.Exit(5)
+		}
+		if _, err := file.WriteString(os.Getenv("FIXTURE_SUFFIX")); err != nil {
+			file.Close()
+			os.Exit(6)
+		}
+		if err := file.Close(); err != nil {
+			os.Exit(7)
+		}
+		os.Exit(0)
 	default:
 		os.Exit(2)
 	}
@@ -402,5 +424,210 @@ func TestFinalizeOrSealRejectsUnexpectedVersion(t *testing.T) {
 		ExpectedVersion: "9.9.9",
 	}); err == nil {
 		t.Fatal("expected unexpected release version to fail sealing")
+	}
+}
+
+func nativeTestManifest(t *testing.T, productRoot, id, goos, arch, format, entry, source string) *manifest.Manifest {
+	t.Helper()
+	ext := format
+	if format == "tar.gz" {
+		ext = "tar.gz"
+	}
+	m := &manifest.Manifest{
+		SchemaVersion: 1,
+		Product: manifest.Product{
+			ID:        "demo",
+			Name:      "Demo",
+			Publisher: "HouByte",
+		},
+		Version:  manifest.VersionSource{Env: "DEMO_VERSION"},
+		Channels: []manifest.Channel{{ID: "stable", Default: true}},
+		Targets: []manifest.Target{{
+			ID:        id,
+			OS:        goos,
+			Arch:      arch,
+			Component: "app",
+			Channels:  []string{"stable"},
+			Build: manifest.BuildSpec{
+				Runner: "runner",
+				Steps: []manifest.Command{{
+					Name:    "emit native package",
+					Command: []string{os.Args[0], "-test.run=TestHelperProcess", "--", "write"},
+					Env: map[string]string{
+						"GO_WANT_HELPER_PROCESS": "1",
+						"FIXTURE_OUTPUT":         source,
+					},
+				}},
+			},
+			Package: manifest.PackageSpec{
+				Format:   format,
+				Entry:    entry,
+				Artifact: "demo-${version}-" + id + "." + ext,
+				Source:   source,
+			},
+			Install: manifest.InstallSpec{
+				Root:    filepath.Join(productRoot, "install"),
+				Entry:   entry,
+				DataDir: filepath.Join(productRoot, "data"),
+			},
+		}},
+	}
+	if format == "msi" {
+		m.Targets[0].Install.MSIDirProperty = "INSTALLDIR"
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("native test manifest invalid: %v", err)
+	}
+	return m
+}
+
+func TestBuildNativePackageMetadata(t *testing.T) {
+	commit := &protocol.CommitInfo{SHA: strings.Repeat("a", 40), Short: strings.Repeat("a", 12), Date: "2026-01-01T00:00:00Z"}
+	m := nativeTestManifest(t, t.TempDir(), "windows-amd64", "windows", "amd64", "msi", "Demo.exe", "dist/demo.msi")
+	dist := filepath.Join(t.TempDir(), "dist")
+	release, err := Build(m, BuildOptions{
+		ProductRoot: t.TempDir(),
+		DistDir:     dist,
+		TargetID:    "windows-amd64",
+		Version:     "1.2.3",
+		Commit:      commit,
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("build native package: %v", err)
+	}
+	if release.Package.Format != "msi" || release.Entrypoint != "Demo.exe" {
+		t.Fatalf("unexpected release metadata: %+v", release)
+	}
+	if release.Package.Name != "demo-1.2.3-windows-amd64.msi" {
+		t.Fatalf("artifact name = %q", release.Package.Name)
+	}
+	if _, err := Verify(m, dist, false); err != nil {
+		t.Fatalf("verify native release: %v", err)
+	}
+}
+
+func TestBuildSigningSkipsWithoutCredentialsAndRunsWithThem(t *testing.T) {
+	commit := &protocol.CommitInfo{SHA: strings.Repeat("b", 40), Short: strings.Repeat("b", 12), Date: "2026-01-01T00:00:00Z"}
+	m := nativeTestManifest(t, t.TempDir(), "macos-universal", "darwin", "universal", "dmg", "Demo.app", "dist/demo.dmg")
+	marker := filepath.Join(t.TempDir(), "signing.marker")
+	m.Targets[0].Signing = &manifest.SigningSpec{
+		Required:    false,
+		RequiresEnv: []string{"APPLE_CERTIFICATE"},
+		Commands: []manifest.Command{{
+			Name:    "record signing",
+			Command: []string{os.Args[0], "-test.run=TestHelperProcess", "--", "record_env"},
+			Env: map[string]string{
+				"GO_WANT_HELPER_PROCESS": "1",
+				"FIXTURE_OUTPUT":         marker,
+				"FIXTURE_VALUE":          "signed",
+			},
+		}},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("manifest with signing invalid: %v", err)
+	}
+	dist := filepath.Join(t.TempDir(), "dist")
+	release, err := Build(m, BuildOptions{
+		ProductRoot: t.TempDir(),
+		DistDir:     dist,
+		TargetID:    "macos-universal",
+		Version:     "1.2.3",
+		Commit:      commit,
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("build without credentials: %v", err)
+	}
+	if release.Signing.Verified {
+		t.Fatal("signing must be skipped when required env is absent")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("signing command ran without credentials")
+	}
+	release, err = Build(m, BuildOptions{
+		ProductRoot: t.TempDir(),
+		DistDir:     dist,
+		TargetID:    "macos-universal",
+		Version:     "1.2.3",
+		Commit:      commit,
+		Env:         []string{"APPLE_CERTIFICATE=fake"},
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("build with credentials: %v", err)
+	}
+	if !release.Signing.Verified {
+		t.Fatal("signing should be verified when credentials are provided")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "signed" {
+		t.Fatalf("signing marker = %q, %v", data, err)
+	}
+	m.Targets[0].Signing.Required = true
+	if _, err := Build(m, BuildOptions{
+		ProductRoot: t.TempDir(),
+		DistDir:     dist,
+		TargetID:    "macos-universal",
+		Version:     "1.2.3",
+		Commit:      commit,
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+	}); err == nil {
+		t.Fatal("expected required signing without credentials to fail")
+	}
+}
+
+func TestBuildPostCommandsReceiveArtifactPath(t *testing.T) {
+	commit := &protocol.CommitInfo{SHA: strings.Repeat("c", 40), Short: strings.Repeat("c", 12), Date: "2026-01-01T00:00:00Z"}
+	m := nativeTestManifest(t, t.TempDir(), "windows-amd64", "windows", "amd64", "msi", "Demo.exe", "dist/demo.msi")
+	m.Targets[0].Signing = &manifest.SigningSpec{
+		Required:    true,
+		RequiresEnv: []string{"WINDOWS_CERTIFICATE"},
+		PostCommands: []manifest.Command{{
+			Name:    "append signature marker",
+			Command: []string{os.Args[0], "-test.run=TestHelperProcess", "--", "append_artifact"},
+			Env: map[string]string{
+				"GO_WANT_HELPER_PROCESS": "1",
+				"FIXTURE_SUFFIX":         "-signed",
+			},
+		}},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("manifest with post commands invalid: %v", err)
+	}
+	dist := filepath.Join(t.TempDir(), "dist")
+	release, err := Build(m, BuildOptions{
+		ProductRoot: t.TempDir(),
+		DistDir:     dist,
+		TargetID:    "windows-amd64",
+		Version:     "1.2.3",
+		Commit:      commit,
+		Env:         []string{"WINDOWS_CERTIFICATE=fake"},
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("build with post commands: %v", err)
+	}
+	if !release.Signing.Verified {
+		t.Fatal("post command signing should mark signing verified")
+	}
+	artifactPath := filepath.Join(dist, "windows-amd64", release.Package.Name)
+	data, err := os.ReadFile(artifactPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(data), "-signed") {
+		t.Fatalf("post command did not receive INSTALLER_ARTIFACT: %q", data)
+	}
+	hash, err := archive.HashFile(artifactPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Package.SHA256 != hash {
+		t.Fatal("artifact hash must be computed after post commands")
 	}
 }
