@@ -101,7 +101,7 @@ make build
 
 # 应用内更新：先预下载并校验；应用退出后由 helper 替换，并重启新版本或失败时的旧版本
 ./bin/installer update --manifest product.yaml --latest --channel stable \
-  --prepare --events ndjson
+  --prepare --current-version <app-running-version> --events ndjson
 ./bin/installer update --manifest product.yaml \
   --release <prepared-release.json> --wait-pid <pid> \
   --wait-timeout 30s --relaunch <absolute-app-path> \

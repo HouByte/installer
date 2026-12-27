@@ -10,6 +10,8 @@ installer update    --manifest ... --release <RELEASE.json>
 installer install   --manifest ... --version ... --archive ... --sha256 ...
 installer update    --manifest ... --version ... --archive ... --sha256 ...
 installer update    --manifest ... --latest --channel stable --prepare --events ndjson
+installer update    --manifest ... --latest --channel stable --prepare \
+  --current-version 0.0.3 --events ndjson
 installer update    --manifest ... --release <prepared-release.json> --wait-pid <pid> [--wait-timeout 30s] [--relaunch ...] [--result-file ...] --events ndjson
 installer repair    --manifest ... [--target ...]
 installer rollback  --manifest ... [--target ...]
@@ -19,7 +21,7 @@ installer status    --manifest ...
 
 `--latest` 通过清单的 `release_source` 查询最新版本；当前 GitHub 来源会读取 GitHub Release 中的 `update-<channel>.json`，再按当前目标选择归档。`--release RELEASE.json` 会自动校验产品、目标、版本、归档名和 SHA-256，并推导归档路径。也可以手动传入 `--version`、`--archive` 和 `--sha256`。目标平台默认由当前主机的 OS/arch 匹配；精确匹配优先于 `universal`，也可以用 `--target` 指定。生命周期命令支持 `--state-dir`，便于 CI 和本地隔离验证。
 
-`update --prepare` 只下载、校验并缓存目标版本，写出 prepared release 元数据，不替换当前安装；`--latest --prepare` 发现当前版本不低于 feed 最新版本时输出 `update.not_available`。`--events ndjson` 把可用/不可用版本、下载校验安装进度、ready/complete 和错误输出成逐行 JSON。helper 模式使用 `--release <prepared-release.json> --wait-pid <pid>`，等待应用正常退出后再执行替换；`--wait-timeout` 到期时保留旧版本并写失败结果。`--relaunch` 在提交成功后以独立进程启动新版本，在应用退出后更新失败时启动旧版本；`--result-file` 指定持久化结果路径，默认是 `<state-root>/update-result.json`。完整协议见[应用更新对接](updater-integration.md)。
+`update --prepare` 只下载、校验并缓存目标版本，写出 prepared release 元数据，不替换当前安装。应用内更新通过 `--current-version` 提供正在运行的严格 SemVer（不带 `v`），安装器负责与 installer state 核对并比较 feed 版本；普通 update 与 `--prepare` 共享同一版本决策。没有 state 时，缺少当前版本、非法版本或需要升级未纳管安装都会在下载前失败；当前版本不低于 feed 版本时输出 `update.not_available` 并以退出码 0 结束。`--events ndjson` 把可用/不可用版本、下载校验安装进度、ready/complete 和错误输出成逐行 JSON。helper 模式使用 `--release <prepared-release.json> --wait-pid <pid>`，等待应用正常退出后再执行替换；`--wait-timeout` 到期时保留旧版本并写失败结果。`--relaunch` 在提交成功后以独立进程启动新版本，在应用退出后更新失败时启动旧版本；`--result-file` 指定持久化结果路径，默认是 `<state-root>/update-result.json`。完整协议见[应用更新对接](updater-integration.md)。
 
 ## 状态布局
 

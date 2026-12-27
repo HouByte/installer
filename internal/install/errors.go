@@ -6,13 +6,17 @@ import (
 )
 
 const (
-	ErrorCacheInvalid     = "cache_invalid"
-	ErrorChecksumMismatch = "checksum_mismatch"
-	ErrorDownloadFailed   = "download_failed"
-	ErrorInstallFailed    = "install_failed"
-	ErrorPackageSize      = "package_size_mismatch"
-	ErrorSignatureFailed  = "signature_failed"
-	ErrorTargetMismatch   = "target_mismatch"
+	ErrorCacheInvalid             = "cache_invalid"
+	ErrorChecksumMismatch         = "checksum_mismatch"
+	ErrorCurrentVersionRequired   = "current_version_required"
+	ErrorDownloadFailed           = "download_failed"
+	ErrorInstallFailed            = "install_failed"
+	ErrorInstalledVersionMismatch = "installed_version_mismatch"
+	ErrorInvalidCurrentVersion    = "invalid_current_version"
+	ErrorPackageSize              = "package_size_mismatch"
+	ErrorSignatureFailed          = "signature_failed"
+	ErrorTargetMismatch           = "target_mismatch"
+	ErrorUnmanagedInstallation    = "unmanaged_installation"
 )
 
 type codedError struct {
