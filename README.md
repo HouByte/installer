@@ -130,7 +130,7 @@ make build
 - installer 仓库的 AGENTS.md、schemas/product.schema.json、docs/manifest.md、docs/release-protocol.md、docs/release-pipeline.md、docs/ci.md
 - installer 仓库的 templates/product/release/product.yaml、templates/product/.github/workflows/release.yml、templates/product/ci/areas.yaml
 
-版本固定：所有对 installer 的引用（工作流的 uses:、installer-ref、go run 的 @版本）都固定到同一个发布 tag（当前为 v0.0.6），不要指向 main。
+版本固定：所有对 installer 的引用（工作流的 uses:、installer-ref、go run 的 @版本）都固定到同一个发布 tag（当前为 v0.0.7），不要指向 main。
 
 然后检查本产品仓库（不要改业务代码，除非接入必须）：
 - 产品 id、名称、publisher、主页、版本来源（package.json / wails.json / 环境变量）
@@ -148,10 +148,10 @@ make build
    - 签名/公证按需声明：signing.required: false（未提供凭据时自动跳过）；signing.requires_env 列出需要存在的凭据环境变量；signing.commands 做代码签名（payload 格式在打包前执行，原生包在暂存后执行）；signing.post_commands 做 notarize + staple 或 DMG/MSI 签名（INSTALLER_ARTIFACT 指向最终产物）；macOS 写 verify: notarized（或 codesign），Windows 写 verify: authenticode。不要把任何证书、密码或 token 写进仓库
    - 模板变量只用已知变量（${version}/${product_id}/${target_id}/${os}/${arch} 等）；所有命令必须是 argv 数组，不拼 shell 字符串
    - 原生包（dmg/msi）不使用 build.outputs；zip/tar.gz 至少声明一个 output
-2. .github/workflows/release.yml：从模板复制，调用 HouByte/installer/.github/workflows/reusable-release.yml@v0.0.6，加 secrets: inherit，传入 manifest、version、dist，并把 installer-ref 固定到同一个 tag
+2. .github/workflows/release.yml：从模板复制，调用 HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7，加 secrets: inherit，传入 manifest、version、dist，并把 installer-ref 固定到同一个 tag
 3. CI 改动裁剪（让只改文档的提交跳过重编译和重打包）：
    - ci/areas.yaml：按本仓库实际目录结构声明 area。先用粗粒度写法（areas.build = ["**", "!docs/**", "!*.md"]，读作「除文档外任何改动都算 build」）；只有当不同 job 的输入差别明显、需要分别跳过时才拆细粒度，并用 "@area" 引用复用规则，不要复制路径清单
-   - .github/workflows/ci.yml：新增 changes job 调用 HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.6（config 指向 ci/areas.yaml，installer-ref 固定同一个 tag）；给要门控的 job 加 needs: changes 和 job 级 if: ${{ !cancelled() }}；在 job 内对重步骤加步骤级条件：
+   - .github/workflows/ci.yml：新增 changes job 调用 HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.7（config 指向 ci/areas.yaml，installer-ref 固定同一个 tag）；给要门控的 job 加 needs: changes 和 job 级 if: ${{ !cancelled() }}；在 job 内对重步骤加步骤级条件：
        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').<area> == true
      注意右值是布尔 true（areas 输出的是 JSON 布尔值），写成 'true' 会让条件恒为假，重步骤永远不会执行
    - 保持 job 名称不变（分支保护的 required check 依赖它）；不要用 job 级跳过让 check 变成 skipped；不要给 on.pull_request 加 paths-ignore
@@ -251,17 +251,17 @@ on:
 
 jobs:
   package:
-    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.6
+    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7
     # 可选：把产品仓库的签名/公证 secrets 传给共享工作流；没有则不传
     secrets: inherit
     with:
       manifest: release/product.yaml
-      installer-ref: v0.0.6
+      installer-ref: v0.0.7
       version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist
 ```
 
-共享工作流会从 tag 或 `version` 输入解析版本，注入 `INSTALLER_VERSION` 和构建命令模板，再根据清单生成目标矩阵，在对应平台 runner 上构建、打包、运行可选的签名/公证阶段、校验产物，并生成更新源或发布包。产品不需要提交版本号。工作流 `uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.6`），升级安装器时同步修改。
+共享工作流会从 tag 或 `version` 输入解析版本，注入 `INSTALLER_VERSION` 和构建命令模板，再根据清单生成目标矩阵，在对应平台 runner 上构建、打包、运行可选的签名/公证阶段、校验产物，并生成更新源或发布包。产品不需要提交版本号。工作流 `uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.7`），升级安装器时同步修改。
 
 ### 3. 签名、公证与发布（可选但内建支持）
 
