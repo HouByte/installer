@@ -22,6 +22,13 @@ func (e *Engine) verifyCachedPayloadSignature(ctx context.Context, target *manif
 }
 
 func (e *Engine) verifySignature(ctx context.Context, target *manifest.Target, subject string) error {
+	if err := e.verifySignatureValue(ctx, target, subject); err != nil {
+		return withCode(ErrorSignatureFailed, err)
+	}
+	return nil
+}
+
+func (e *Engine) verifySignatureValue(ctx context.Context, target *manifest.Target, subject string) error {
 	if target.Signing == nil || target.Signing.Verify == "" {
 		return nil
 	}

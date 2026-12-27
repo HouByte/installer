@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/HouByte/installer/main/schemas/prepared-release.schema.json",
+  "title": "Installer prepared update metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "product_id",
+    "target_id",
+    "version",
+    "channel",
+    "archive_sha256",
+    "prepared_at"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "prepared-release" },
+    "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "target_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "channel": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "archive_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "archive_size": { "type": "integer", "minimum": 1 },
+    "prepared_at": { "type": "string", "format": "date-time" }
+  }
+}

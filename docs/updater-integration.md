@@ -3,7 +3,7 @@
 本文说明产品应用如何接入统一发布器与安装器，重点区分两类能力：
 
 - **外部安装器更新**：用户先退出应用，再运行 `installer update`。当前已经可用。
-- **应用内引导更新**：应用内展示更新、下载进度和“更新已准备好”，引导应用正常退出后由 helper 替换并重启。当前尚未实现，本文给出约定。
+- **应用内引导更新**：安装器提供预下载、NDJSON 事件、等待应用退出、暂存替换、重启和结果回传协议；产品应用负责展示更新、确认退出并接入该协议。
 
 ## 当前支持矩阵
 
@@ -13,10 +13,12 @@
 | GitHub Release 更新源 `update-<channel>.json` | 已支持 |
 | 外部 CLI `installer update --latest` | 已支持 |
 | 下载、校验、暂存替换、回滚、修复、卸载 | 已支持 |
-| 下载进度事件、应用内进度显示 | 未实现 |
-| 预下载并通知应用“更新已准备好” | 未实现 |
-| helper 等待应用退出、替换后重启 | 未实现 |
-| 重启后向应用回传更新结果 | 未实现 |
+| 安装器 NDJSON 进度事件 | 已支持；应用内展示由产品接入 |
+| 预下载并通知应用“更新已准备好” | 已支持 (`update --prepare`) |
+| helper 等待应用退出、替换后重启 | 已支持 (`--wait-pid`、`--relaunch`) |
+| 重启后向应用回传更新结果 | 已支持 (`update-result.json`) |
+| 已是最新版本 | 已支持 (`update.not_available`，`--latest --prepare`) |
+| Windows Restart Manager 外部更新兜底 | 未实现，见第 6 步 |
 | macOS codesign / Windows Authenticode 校验 | 可选启用（清单 `signing.verify`）；未配置时跳过 |
 
 当前 Flanker 项目自身也还没有接入应用内 updater；它现有的发布脚本和内置安装器仍按迁移期资产处理。
@@ -45,14 +47,15 @@
 - 安全解包、版本缓存、暂存替换、journal 恢复、回滚、修复和卸载。
 - 可复用发布工作流和对发布产物的校验。
 
-### 共享平台提供、但当前仍待实现
+### 共享平台提供的 helper 协议
 
-下面这些是 helper 协议的一部分，完成前 Flanker 不能展示真实下载进度或实现“更新已准备好”：
+下面这些由安装器实现，Flanker 通过命令、NDJSON 和结果文件使用：
 
 - `prepare` / 预下载并校验，返回准备好的 release 元数据。
 - `update.progress` 等 NDJSON 进度事件回调。
 - `--wait-pid`、超时中止、`--relaunch` 和 `update-result.json` 写入。
-- Windows Restart Manager 兜底。
+
+Windows Restart Manager 只用于外部直接运行 `installer update` 时发现运行中的产品进程；应用内 helper 仍以 Flanker 正常退出、helper 等待 PID 为主路径，不依赖它。
 
 ## Flanker 已有的退出基础
 
@@ -75,6 +78,7 @@ Flanker UI
 Flanker backend ── 启动 helper，读取 NDJSON 事件
   │
   ├─ update.available
+  ├─ update.not_available
   ├─ update.progress
   ├─ update.ready
   └─ update.error
@@ -84,8 +88,9 @@ updater helper（稳定目录中的独立进程）
   │  等待 Flanker PID 退出
   ├─ 下载到版本缓存并校验 SHA-256
   ├─ 暂存替换安装目录
-  ├─ 失败时恢复旧版本
-  └─ 成功后重启 Flanker
+  ├─ 失败时保留或恢复旧版本
+  ├─ 先写 update-result.json
+  └─ 成功重启新版本 / 退出后失败重启旧版本
         │
         ▼
 Flanker 启动时读取 update-result.json 并提示结果
@@ -101,22 +106,20 @@ helper 不能放在即将被替换的安装目录里：
 
 Flanker 打包时应携带对应平台的 `installer` helper，并携带一份离线可用的 `release/product.yaml`。helper 必须能在 Flanker 退出后独立运行，不能依赖 Flanker 进程内状态。
 
-### 建议流程
+### 执行流程
 
 1. Flanker 启动后或用户点击“检查更新”时，由 helper 检查 `release_source`。
 2. helper 下载目标归档到版本缓存并校验 SHA-256，期间输出进度事件。
-3. 校验成功且 payload 准备好后，helper 输出 `update.ready`，带上版本、归档哈希和准备好的 `RELEASE.json` 路径。
+3. 校验成功且 payload 准备好后，helper 输出 `update.ready`，带上版本、归档哈希和准备好的 update 元数据路径。
 4. Flanker 显示“发现新版本/已下载，准备更新”，用户确认保存工作并重启。
-5. Flanker 启动 helper，传入当前 PID、准备好的 release、重启路径和结果文件路径。
+5. Flanker 启动 helper，传入当前 PID、准备好的 release、等待超时、重启路径和结果文件路径。
 6. Flanker 通过正常关闭流程退出。
-7. helper 等待 Flanker 进程完全退出；超时则中止并让 Flanker 继续运行。
-8. helper 使用现有版本缓存和暂存替换事务完成更新；失败时恢复旧版本。
-9. 成功后 helper 重启 Flanker；无论成功失败都写入 `update-result.json`。
+7. helper 等待 Flanker 进程完全退出；超时则不替换，也不启动第二个实例，并让仍然运行的 Flanker 接收错误事件。
+8. helper 使用现有版本缓存和暂存替换事务完成更新；失败时保留或恢复旧版本，先写失败结果，再通过 `--relaunch` 重新启动旧版本，让用户能看到失败原因。
+9. 成功后 helper 先写结果，再通过 `--relaunch` 启动新版本。
 10. 新启动的 Flanker 读取结果文件，显示“已更新到 x.y.z”或失败原因。
 
-## 建议的 helper 接口
-
-以下接口是目标契约，尚未实现：
+## helper 接口
 
 ```sh
 # 预下载并校验，输出 NDJSON 事件
@@ -126,31 +129,49 @@ installer update --manifest release/product.yaml \
 # 应用退出后执行替换并重启
 installer update --manifest release/product.yaml \
   --release <prepared-release.json> --wait-pid <pid> \
-  --relaunch <flanker-app-path> --events ndjson
+  --wait-timeout 30s --relaunch <flanker-app-path> \
+  --result-file <update-result.json> --events ndjson
 ```
 
-建议事件格式：
+`--prepare` 会下载归档、校验大小与 SHA-256、安全解包、写入版本缓存，并在配置签名校验时提前验证签名；它不会改动现有安装。成功后事件流包含 `update.ready`，其中的 `release` 是私有的 prepared release 元数据文件，结构由 `schemas/prepared-release.schema.json` 约束。普通 `--release RELEASE.json` 仍用于发布目录里的标准发布元数据。
+
+`--latest --prepare` 会先比较当前安装版本。当前版本已经等于或高于 feed 最新版本时，不下载、不写 prepared 元数据；NDJSON 模式发出 `update.not_available`（带 `version` 和 `current_version`），普通模式输出 `available: false`。
+
+`--wait-pid` 会先等待指定应用进程消失。默认超时 30 秒，可用 `--wait-timeout` 覆盖；超时后不会继续替换或启动新进程，而是写入失败结果并退出。`--relaunch` 只允许与 `--wait-pid` 一起使用，路径必须是已存在的绝对路径：更新成功时启动新版本；应用已经退出后替换失败时，先写失败结果再启动旧版本。如果应用仍在运行（例如等待超时），不会重复启动。`--result-file` 也要求 `--wait-pid`；省略时写到 `<state-root>/update-result.json`。结果路径必须位于安装目录之外，避免结果文件跟随新旧版本目录被替换。
+
+helper 参数通过解析并确定结果路径后，prepared 元数据无效、安装状态损坏、替换失败、超时和重启失败都会写入结果文件。`--result-file` 自身不安全或无法写入时，自然无法把结果写入该文件。
+
+NDJSON 事件写到标准输出，每行一个 JSON。错误事件仍保留非零退出码；普通诊断文字只写标准错误。Flanker 退出后它的 stdout 管道可能关闭，helper 会把之后的事件当作尽力发送，不因管道关闭中止替换；磁盘上的 `update-result.json` 是最终结果依据。
+
+事件格式：
 
 ```json
 {"event":"update.available","version":"0.2.0","channel":"stable"}
 {"event":"update.progress","phase":"downloading","downloaded":1048576,"total":8388608}
 {"event":"update.progress","phase":"verifying","downloaded":8388608,"total":8388608}
-{"event":"update.ready","version":"0.2.0","release":"/path/to/prepared/RELEASE.json","sha256":"..."}
+{"event":"update.ready","version":"0.2.0","release":"/path/to/prepared-release.json","sha256":"..."}
 {"event":"update.error","code":"checksum_mismatch","message":"..."}
 ```
 
+实际事件还包括 `update.not_available`、`update.complete`，以及 `phase: "waiting"` 的 `update.progress`。进度阶段为 `waiting`、`downloading`、`verifying`、`installing`；已知字节数时，下载和校验事件带 `downloaded` / `total`。事件结构由 `schemas/update-event.schema.json` 约束。
+
 Flanker 后端读取 helper 的每行 JSON，并通过 Wails event（例如 `flanker:update-progress`）转发给前端。Flanker 前端只负责展示阶段、百分比、错误和“重启更新”按钮，不直接下载或替换文件。
 
-重启结果文件建议放在 Flanker/安装器状态目录：
+结果文件默认放在 Flanker/安装器状态目录，也可由 `--result-file` 指定：
 
 ```json
 {
+  "schema_version": 1,
+  "product_id": "flanker",
+  "target_id": "macos-arm64",
   "version": "0.2.0",
   "status": "updated",
   "previous_version": "0.1.0",
   "at": "2026-12-25T00:00:00Z"
 }
 ```
+
+`status` 为 `updated`、`failed` 或 `relaunch_failed`。后两种状态带 `error.code` 和 `error.message`。替换成功但启动新版本失败时写 `relaunch_failed`，此时磁盘上已经是新版本；其余失败会保留原来的可运行安装。替换失败后如果旧版本也启动失败，结果仍以原更新错误作为 `error`，并用 `relaunch_error.code: "previous_relaunch_failed"` 记录二次失败。结果结构由 `schemas/update-result.schema.json` 约束，产品读取后可按自身策略消费或清理。
 
 ## Flanker 侧的接入点
 
@@ -173,11 +194,11 @@ Flanker 的数据库迁移仍由 Flanker 自己在新版本启动时执行，不
 
 ## 实施顺序
 
-1. **安装器**：增加 `prepare`、进度事件、准备好的 release 元数据。
-2. **安装器**：增加 `--wait-pid`、`--relaunch`、结果文件写入和超时。
+1. ~~**安装器**：增加 `prepare`、进度事件、准备好的 release 元数据。~~ 已完成。
+2. ~~**安装器**：增加 `--wait-pid`、`--relaunch`、结果文件写入和超时。~~ 已完成。
 3. **Flanker**：携带 helper 与清单，接入 updater 后端和 Wails 进度事件。
 4. **Flanker**：前端增加更新确认、进度和结果提示。
 5. **安全加固**：在 Flanker 清单启用 `signing.verify`（macOS `codesign` / `notarized`，Windows `authenticode`），并在产品发布环境提供签名/公证凭据。
 6. **外部更新兜底**：评估 Windows Restart Manager，用于非应用内触发的更新。
 
-在第 1、2 步完成前，Flanker 只能使用当前的外部 CLI 更新；不能宣称支持应用内进度或“更新已准备好”通知。
+安装器侧协议已经可用。Flanker 仍需完成第 3、4 步后，才能对用户展示真实应用内进度和“更新已准备好”通知。

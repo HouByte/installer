@@ -36,8 +36,15 @@ func (e *Engine) cacheDir(version, targetID string) string {
 }
 
 func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Target, version, source, expectedSHA string) (string, error) {
+	return e.ensureCachedPayloadWithProgress(ctx, target, version, source, expectedSHA, 0, nil)
+}
+
+func (e *Engine) ensureCachedPayloadWithProgress(ctx context.Context, target *manifest.Target, version, source, expectedSHA string, expectedSize int64, progress ProgressFunc) (string, error) {
 	if err := validateSHA256(expectedSHA); err != nil {
-		return "", err
+		return "", withCode(ErrorInstallFailed, err)
+	}
+	if expectedSize < 0 {
+		return "", errorf(ErrorPackageSize, "package size must not be negative")
 	}
 	cacheDir := e.cacheDir(version, target.ID)
 	artifactName, err := manifest.RenderTemplate(target.Package.Artifact, manifest.TemplateVars(e.Manifest, target, version))
@@ -52,6 +59,7 @@ func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Targe
 		Format:        target.Package.Format,
 	}
 	if payloadDir, err := e.verifyCache(cacheDir, target, &record); err == nil {
+		reportPhase(progress, "verifying", expectedSize)
 		return payloadDir, nil
 	}
 
@@ -63,17 +71,25 @@ func (e *Engine) ensureCachedPayload(ctx context.Context, target *manifest.Targe
 		return "", fmt.Errorf("create package work directory: %w", err)
 	}
 	defer os.RemoveAll(work)
-	archivePath, cleanup, err := e.fetchArchive(ctx, source, work)
+	archivePath, cleanup, err := e.fetchArchiveWithProgress(ctx, source, work, expectedSize, progress)
 	if err != nil {
-		return "", err
+		return "", withCode(ErrorDownloadFailed, err)
 	}
 	defer cleanup()
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return "", errorf(ErrorDownloadFailed, "inspect downloaded archive: %v", err)
+	}
+	if expectedSize > 0 && info.Size() != expectedSize {
+		return "", errorf(ErrorPackageSize, "archive size mismatch: expected %d, got %d", expectedSize, info.Size())
+	}
+	reportPhase(progress, "verifying", info.Size())
 	actualSHA, err := archive.HashFile(archivePath)
 	if err != nil {
 		return "", err
 	}
 	if actualSHA != expectedSHA {
-		return "", fmt.Errorf("archive sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
+		return "", errorf(ErrorChecksumMismatch, "archive sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
 	}
 	payloadStage, err := e.stagePayload(ctx, archivePath, target, work)
 	if err != nil {
@@ -196,7 +212,7 @@ func (e *Engine) verifyCache(cacheDir string, target *manifest.Target, expected 
 		}
 	}
 	if err := protocol.VerifyChecksums(payloadDir, checksums); err != nil {
-		return "", err
+		return "", withCode(ErrorChecksumMismatch, err)
 	}
 	entry := filepath.Join(payloadDir, filepath.FromSlash(target.Package.Entry))
 	if _, err := os.Lstat(entry); err != nil {
@@ -206,6 +222,10 @@ func (e *Engine) verifyCache(cacheDir string, target *manifest.Target, expected 
 }
 
 func (e *Engine) fetchArchive(ctx context.Context, source, work string) (string, func(), error) {
+	return e.fetchArchiveWithProgress(ctx, source, work, 0, nil)
+}
+
+func (e *Engine) fetchArchiveWithProgress(ctx context.Context, source, work string, expectedSize int64, progress ProgressFunc) (string, func(), error) {
 	cleanup := func() {}
 	if source == "" {
 		return "", cleanup, fmt.Errorf("archive source is required")
@@ -250,7 +270,15 @@ func (e *Engine) fetchArchive(ctx context.Context, source, work string) (string,
 		if err != nil {
 			return "", cleanup, fmt.Errorf("create downloaded archive: %w", err)
 		}
-		written, copyErr := copyLimited(file, response.Body, maxDownloadBytes)
+		total := expectedSize
+		if total <= 0 && response.ContentLength > 0 {
+			total = response.ContentLength
+		}
+		reporter := &progressReporter{fn: progress, total: total}
+		reporter.downloading(0, total, true)
+		reader := &progressReader{reader: response.Body, report: reporter}
+		written, copyErr := copyLimited(file, reader, maxDownloadBytes)
+		reporter.downloading(written, total, true)
 		syncErr := file.Sync()
 		closeErr := file.Close()
 		if copyErr != nil {
@@ -285,6 +313,12 @@ func (e *Engine) fetchArchive(ctx context.Context, source, work string) (string,
 	if !info.Mode().IsRegular() {
 		return "", cleanup, fmt.Errorf("archive path %s is not a regular file", local)
 	}
+	reporter := &progressReporter{fn: progress, total: expectedSize}
+	total := expectedSize
+	if total <= 0 {
+		total = info.Size()
+	}
+	reporter.downloading(0, total, true)
 	snapshot := filepath.Join(work, "local.archive")
 	src, err := os.Open(local)
 	if err != nil {
@@ -295,7 +329,9 @@ func (e *Engine) fetchArchive(ctx context.Context, source, work string) (string,
 	if err != nil {
 		return "", cleanup, fmt.Errorf("snapshot archive: %w", err)
 	}
-	written, copyErr := copyLimited(dst, src, maxDownloadBytes)
+	reader := &progressReader{reader: src, report: reporter}
+	written, copyErr := copyLimited(dst, reader, maxDownloadBytes)
+	reporter.downloading(written, total, true)
 	syncErr := dst.Sync()
 	closeErr := dst.Close()
 	if copyErr != nil {

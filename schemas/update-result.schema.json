@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/HouByte/installer/main/schemas/update-result.schema.json",
+  "title": "Installer update result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "version", "status", "previous_version", "at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "product_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "target_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "version": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["updated", "failed", "relaunch_failed"] },
+    "previous_version": { "type": "string" },
+    "at": { "type": "string", "format": "date-time" },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "relaunch_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
