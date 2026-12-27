@@ -13,8 +13,8 @@
 复制后先运行：
 
 ```sh
-go run github.com/HouByte/installer/cmd/installer@v0.0.5 validate --manifest release/product.yaml
-INSTALLER_VERSION=0.1.0 go run github.com/HouByte/installer/cmd/installer@v0.0.5 release matrix --manifest release/product.yaml
+go run github.com/HouByte/installer/cmd/installer@v0.0.6 validate --manifest release/product.yaml
+INSTALLER_VERSION=0.1.0 go run github.com/HouByte/installer/cmd/installer@v0.0.6 release matrix --manifest release/product.yaml
 ```
 
-模板固定到发布 tag `v0.0.5`；升级安装器时同步更新 `uses:`、`installer-ref` 和 `go run` 的版本。签名、公证和 GitHub Release 上传始终留在产品仓库自己的受控 job 中。
+模板固定到发布 tag `v0.0.6`；升级安装器时同步更新 `uses:`、`installer-ref` 和 `go run` 的版本。签名、公证和 GitHub Release 上传始终留在产品仓库自己的受控 job 中。
