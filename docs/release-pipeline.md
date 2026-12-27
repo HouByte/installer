@@ -10,6 +10,9 @@
 - CLI 构建
 - 使用临时目录验证安装、升级、修复、回滚、卸载事务
 - 秘密扫描与仓库卫生检查
+- Windows 平台测试
+
+GitHub 托管的 `macos-15` runner 偶尔会长时间没有实例可分配。为避免平台容量问题把 PR 检查永久留在 queued 状态，macOS 测试放在独立的 `.github/workflows/macos-platform.yml`，每周定时并支持手动执行；它保留完整的 `go test ./...` 覆盖，但不参与 PR 合并门禁。常规 CI 仍通过 Darwin 交叉构建验证 macOS 二进制可编译。
 
 ## 可复用工作流
 

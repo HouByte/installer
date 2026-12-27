@@ -173,4 +173,4 @@ jobs:
 
 - area 规则由产品定义，共享仓库只提供比较、匹配和输出机制。
 - 机制不改变发布产物格式、校验规则和事务语义。
-- 共享仓库自己的 CI 用同一套机制（`.github/ci-areas.yaml`），跨平台编译只在 Go 代码变化时执行。
+- 共享仓库自己的 CI 用同一套机制（`.github/ci-areas.yaml`），跨平台编译只在 Go 代码变化时执行。Windows 平台测试随 PR CI 执行；受 GitHub 托管 macOS runner 可用性影响的完整 macOS 测试由独立的 `.github/workflows/macos-platform.yml` 每周定时和手动执行，不阻塞 PR 门禁。
