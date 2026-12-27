@@ -75,10 +75,10 @@ area_docs=true
 ```yaml
 jobs:
   changes:
-    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.1
+    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.2
     with:
       config: ci/areas.yaml
-      installer-ref: v0.0.1
+      installer-ref: v0.0.2
 
   desktop:
     name: Desktop packaging
@@ -97,7 +97,7 @@ jobs:
 - `areas`：area 名称到布尔值的 JSON 映射。
 - `changed`：是否存在改动文件。
 
-`uses:` 与 `installer-ref` 应固定到同一个发布 tag；安装器还没有包含该能力的发布 tag 时，先用 `main` 试跑，发布后再一起固定。
+`uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.2`），升级安装器时同步修改。
 
 ### 方式二：产品自己调用安装器
 
@@ -109,7 +109,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          go run github.com/HouByte/installer/cmd/installer@v0.0.1 ci areas \
+          go run github.com/HouByte/installer/cmd/installer@v0.0.2 ci areas \
             --config ci/areas.yaml --root . --base "$BASE_SHA" \
             --github-output >> "$GITHUB_OUTPUT"
         # outputs:
