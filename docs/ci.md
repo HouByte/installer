@@ -21,6 +21,20 @@
 
 ## area 配置
 
+推荐从粗粒度开始，只排除确定不影响构建的路径：
+
+```yaml
+areas:
+  build:
+    - "**"
+    - "!docs/**"
+    - "!*.md"
+```
+
+读作「除 `docs` 目录和仓库根目录的 md 文件外，任何改动都算 `build`」。
+
+需要按 job 细分时，用 `@area` 复用规则，不要复制清单：
+
 ```yaml
 areas:
   backend:
@@ -33,18 +47,34 @@ areas:
   docs:
     - "docs/**"
     - "*.md"
+  desktop:
+    - "@backend"
+    - "@frontend"
+    - "wails.json"
+    - "build/**"
 ```
 
-路径规则语法：
+### 匹配语法
 
 - `*` 匹配单个路径段内的任意字符。
 - `?` 匹配单个路径段内的一个字符。
 - `**` 匹配零个或多个路径段，`docs/**` 覆盖 `docs/a.md` 和 `docs/a/b.md`。
+- `!pattern`：排除。同一 area 内按声明顺序逐条匹配，最后命中的规则生效（与 `.gitignore` 相同），所以 `**` 之后写 `!docs/**` 就能表达「除 docs 外都算」；被排除的路径还可以用后面的正向规则重新包含。
+- `@area`：展开另一个 area 的规则（递归展开）。被引用的 area 必须存在，且不能循环引用。
+
+### 未归类路径
+
+改动文件如果没有命中任何 area 的任何规则（包括排除规则），算「未归类」：
+
+- 所有 area 一律置为 `true`，CI 按全量执行。
+- stderr 打印 warning，`--json` 与 `--github-output` 里列出未归类的文件。
+
+这样新增目录、新增文件类型时，默认结果是「多跑一次」，不会悄悄跳过验证。确认它确实与构建无关后，把它归进某个 area（例如 `docs`）或写一条排除规则即可。
 
 约束：
 
 - area 名字只允许小写字母、数字、`-`、`_`，且不能以数字开头。
-- 每个 area 至少声明一条路径规则。
+- 每个 area 至少声明一条路径规则；`!` 和 `@` 后面必须是非空路径或 area 名。
 - area 定义属于产品。共享仓库不内置任何产品目录名、文件名或构建目标。
 
 ## 命令行
@@ -58,6 +88,7 @@ installer ci areas --config ci/areas.yaml --base <base-sha> [--root <repo>] [--h
 ```
 areas={"backend":false,"docs":true}
 changed=true
+unclassified=[]
 area_backend=false
 area_docs=true
 ```
@@ -65,8 +96,9 @@ area_docs=true
 - `areas`：全部 area 的 JSON 映射，适合在表达式里用 `fromJSON` 读取。
 - `area_<名字>`：单个 area 的布尔值，适合声明成 step output 后直接引用。
 - `changed`：比较范围内是否存在任何改动文件。
+- `unclassified`：没有命中任何规则的改动文件列表；非空时所有 area 已被置为 `true`。
 
-不带 `--github-output` 时输出人类可读摘要；`--json` 输出完整报告（基线、头提交、改动文件、各 area 结果）。
+不带 `--github-output` 时输出人类可读摘要；`--json` 输出完整报告（基线、头提交、改动文件、各 area 结果与未归类文件）。
 
 ## 产品仓库用法
 
@@ -83,7 +115,7 @@ jobs:
   desktop:
     name: Desktop packaging
     needs: changes
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +165,8 @@ jobs:
 ## 失败策略
 
 - 基线无法解析（不是 pull request、缺少 base sha、`git diff` 失败）时，安装器把全部 area 置为 `true`，在 stderr 打印 warning，退出码仍为 0。宁可多跑，不漏跑。
-- area 配置缺失、无法解析或非法时是硬错误，退出码非 0，CI 直接失败。
+- 改动文件未归类时同样把全部 area 置为 `true` 并告警，退出码 0。
+- area 配置缺失、无法解析或非法（未知引用、循环引用、空规则）时是硬错误，退出码非 0，CI 直接失败。
 - 共享实现不吞掉 git 错误信息，warning 里包含原始错误。
 
 ## 边界

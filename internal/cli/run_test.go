@@ -257,6 +257,55 @@ func TestCIAreas(t *testing.T) {
 	}
 }
 
+func TestCIAreasUnclassifiedEnablesAllAreas(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		commandArgs := append([]string{"-C", root}, args...)
+		if output, err := exec.Command("git", commandArgs...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.email", "ci@example.invalid")
+	git("config", "user.name", "CI")
+	if err := os.WriteFile(filepath.Join(root, "base.go"), []byte("package base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "base")
+	base := strings.TrimSpace(gitOutput(t, root, "rev-parse", "HEAD"))
+	if err := os.MkdirAll(filepath.Join(root, "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "plugins", "new.go"), []byte("package plugins\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "new directory")
+
+	configPath := filepath.Join(root, "areas.yaml")
+	content := "areas:\n  backend:\n    - \"internal/**\"\n  docs:\n    - \"*.md\"\n  desktop:\n    - \"@backend\"\n"
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"ci", "areas", "--config", configPath, "--root", root, "--base", base, "--github-output"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"\"backend\":true", "\"desktop\":true", "\"docs\":true", "unclassified=[\"plugins/new.go\"]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %s: %s", want, out)
+		}
+	}
+	if !strings.Contains(stderr.String(), "warning") {
+		t.Errorf("unclassified change must warn on stderr, stderr = %s", stderr.String())
+	}
+}
+
 func TestCIAreasFailsOpenOnUnknownBase(t *testing.T) {
 	root := t.TempDir()
 	configPath := filepath.Join(root, "areas.yaml")

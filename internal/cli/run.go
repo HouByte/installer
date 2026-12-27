@@ -158,7 +158,7 @@ func runCIAreas(args []string, stdout, stderr io.Writer) error {
 	root := fs.String("root", ".", "repository root")
 	base := fs.String("base", "", "base revision to compare against")
 	head := fs.String("head", "HEAD", "head revision to compare")
-	githubOutput := fs.Bool("github-output", false, "print areas=<json>, changed=<bool>, and area_<name>=<bool> for GITHUB_OUTPUT")
+	githubOutput := fs.Bool("github-output", false, "print areas=<json>, changed=<bool>, unclassified=<json>, and area_<name>=<bool> for GITHUB_OUTPUT")
 	asJSON := fs.Bool("json", false, "print the full report as JSON")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -180,17 +180,34 @@ func runCIAreas(args []string, stdout, stderr io.Writer) error {
 		}
 		report.Changed = true
 	} else {
+		result, err := ci.Classify(cfg, files)
+		if err != nil {
+			return err
+		}
 		report.Files = files
 		report.Changed = len(files) > 0
-		report.Areas = ci.Detect(cfg, files)
+		report.Areas = result.Areas
+		report.Unclassified = result.Unclassified
+		if len(result.Unclassified) > 0 {
+			fmt.Fprintf(stderr, "warning: changed files match no area, enabling all areas: %s\n", strings.Join(result.Unclassified, ", "))
+		}
 	}
 	if *githubOutput {
 		data, err := json.Marshal(report.Areas)
 		if err != nil {
 			return fmt.Errorf("encode areas: %w", err)
 		}
+		unclassifiedList := report.Unclassified
+		if unclassifiedList == nil {
+			unclassifiedList = []string{}
+		}
+		unclassified, err := json.Marshal(unclassifiedList)
+		if err != nil {
+			return fmt.Errorf("encode unclassified: %w", err)
+		}
 		fmt.Fprintf(stdout, "areas=%s\n", data)
 		fmt.Fprintf(stdout, "changed=%t\n", report.Changed)
+		fmt.Fprintf(stdout, "unclassified=%s\n", unclassified)
 		for _, name := range sortedAreaNames(report.Areas) {
 			fmt.Fprintf(stdout, "area_%s=%t\n", name, report.Areas[name])
 		}
@@ -202,6 +219,9 @@ func runCIAreas(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "changed: %t (%d files)\n", report.Changed, len(report.Files))
 	for _, name := range sortedAreaNames(report.Areas) {
 		fmt.Fprintf(stdout, "%s: %t\n", name, report.Areas[name])
+	}
+	if len(report.Unclassified) > 0 {
+		fmt.Fprintf(stdout, "unclassified: %s\n", strings.Join(report.Unclassified, ", "))
 	}
 	return nil
 }
