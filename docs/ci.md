@@ -107,10 +107,10 @@ area_docs=true
 ```yaml
 jobs:
   changes:
-    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.5
+    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.6
     with:
       config: ci/areas.yaml
-      installer-ref: v0.0.5
+      installer-ref: v0.0.6
 
   desktop:
     name: Desktop packaging
@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Package desktop app
-        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == 'true'
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: ./scripts/package-release.sh macos
 ```
 
@@ -129,7 +129,7 @@ jobs:
 - `areas`：area 名称到布尔值的 JSON 映射。
 - `changed`：是否存在改动文件。
 
-`uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.5`），升级安装器时同步修改。
+`uses:` 与 `installer-ref` 应固定到同一个发布 tag（当前为 `v0.0.6`），升级安装器时同步修改。
 
 ### 方式二：产品自己调用安装器
 
@@ -141,7 +141,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          go run github.com/HouByte/installer/cmd/installer@v0.0.5 ci areas \
+          go run github.com/HouByte/installer/cmd/installer@v0.0.6 ci areas \
             --config ci/areas.yaml --root . --base "$BASE_SHA" \
             --github-output >> "$GITHUB_OUTPUT"
         # outputs:
@@ -159,8 +159,9 @@ jobs:
 ## 门控位置
 
 - **步骤级门控（推荐）**：job 仍然运行并上报成功。分支保护把该 job 列为 required check 时，check 状态保持 success，不会变成 skipped。
+- **布尔值别写成字符串**：`areas` 输出的是 JSON 布尔值，比较时右边写 `true`；写成 `'true'` 会恒为假，重步骤永远不执行。step output（`area_<名字>`）才是字符串，那种场景用 `== 'true'`。
 - **job 级门控**：整个 job 变成 skipped。分支保护要求该 check 时要先确认 skipped 的语义，或者给 job 加 `if: ${{ !cancelled() }}`（依赖失败时仍执行，取消时不执行）并把重步骤放在步骤级条件里。
-- **检测不可用时按全部执行处理**：条件写成 `needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').<area> == 'true'`。输出为空说明检测没有产出结果，此时条件为真，重任务照常执行。两个分支都能安全求值，不会因为 JSON 解析失败而误判。
+- **检测不可用时按全部执行处理**：条件写成 `needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').<area> == true`。输出为空说明检测没有产出结果，此时条件为真，重任务照常执行。两个分支都能安全求值，不会因为 JSON 解析失败而误判。
 
 ## 失败策略
 
