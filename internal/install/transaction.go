@@ -93,10 +93,14 @@ func (e *Engine) replacePayload(target *manifest.Target, installRoot, payloadDir
 		return fail(fmt.Errorf("commit installation state: %w", err))
 	}
 	if err := os.RemoveAll(backup); err != nil {
-		return nil, fmt.Errorf("installation committed but previous directory cleanup failed: %w", err)
+		// Windows can keep an executable in the renamed backup alive after the new
+		// tree is committed. The journal lets a later operation retry cleanup.
+		fmt.Fprintf(e.Stderr, "warning: installation committed; previous directory cleanup is pending: %v\n", err)
+		return &nextState, nil
 	}
 	if err := removeJournal(e.StateRoot); err != nil {
-		return nil, fmt.Errorf("installation committed but journal cleanup failed: %w", err)
+		fmt.Fprintf(e.Stderr, "warning: installation committed; journal cleanup is pending: %v\n", err)
+		return &nextState, nil
 	}
 	return &nextState, nil
 }

@@ -191,6 +191,7 @@ Flanker 的数据库迁移仍由 Flanker 自己在新版本启动时执行，不
 - 如果用户从外部直接运行 `installer update`，且 Flanker 仍在运行，需要额外实现 Windows Restart Manager 兜底，或提示用户先关闭 Flanker。
 - helper 自身必须位于安装目录之外，否则 Windows 上运行中的 helper 会妨碍目录替换。
 - helper 等待进程退出必须有超时；超时后不得继续替换，应保留旧版本并写出失败结果。
+- Windows 在子进程仍占用旧可执行文件时允许先换入新目录，但可能拒绝删除已改名为 backup 的旧目录。此时新版本已经提交，helper 仍应把更新视为成功；journal 会保留，等占用解除后的下一次状态查询或生命周期操作再清理旧目录，不能把已提交更新误报为失败。
 
 ## 实施顺序
 
