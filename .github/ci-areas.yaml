@@ -1,0 +1,13 @@
+areas:
+  go:
+    - "cmd/**"
+    - "internal/**"
+    - "schemas/**"
+    - "*.go"
+    - "go.mod"
+    - "go.sum"
+    - ".github/**"
+  docs:
+    - "docs/**"
+    - ".skills/**"
+    - "*.md"

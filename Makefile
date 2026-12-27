@@ -35,6 +35,7 @@ validate:
 	$(GO) run ./cmd/installer validate --manifest templates/product/release/product.yaml
 	$(GO) run ./cmd/installer validate --manifest tests/fixtures/native-product/release/product.yaml
 	$(GO) run ./cmd/installer release matrix --manifest $(MANIFEST) --version 0.0.0
+	$(GO) run ./cmd/installer ci areas --config .github/ci-areas.yaml --base HEAD --root .
 
 repo-check:
 	./scripts/check-repo.sh

@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/HouByte/installer/internal/ci"
 	"github.com/HouByte/installer/internal/install"
 	"github.com/HouByte/installer/internal/manifest"
 	"github.com/HouByte/installer/internal/protocol"
@@ -38,6 +40,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runVersion(args[1:], stdout)
 	case "release":
 		err = runRelease(args[1:], stdout, stderr)
+	case "ci":
+		err = runCI(args[1:], stdout, stderr)
 	case "install":
 		err = runInstall(args[1:], stdout, stderr)
 	case "update":
@@ -133,6 +137,82 @@ func runRelease(args []string, stdout, stderr io.Writer) error {
 	default:
 		return usageError{message: fmt.Sprintf("unknown release command %q", args[0])}
 	}
+}
+
+func runCI(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(stdout, "usage: installer ci <areas> [flags]")
+		return nil
+	}
+	switch args[0] {
+	case "areas":
+		return runCIAreas(args[1:], stdout, stderr)
+	default:
+		return usageError{message: fmt.Sprintf("unknown ci command %q", args[0])}
+	}
+}
+
+func runCIAreas(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("ci areas", flag.ContinueOnError)
+	configPath := fs.String("config", "", "path to the CI area config")
+	root := fs.String("root", ".", "repository root")
+	base := fs.String("base", "", "base revision to compare against")
+	head := fs.String("head", "HEAD", "head revision to compare")
+	githubOutput := fs.Bool("github-output", false, "print areas=<json>, changed=<bool>, and area_<name>=<bool> for GITHUB_OUTPUT")
+	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*configPath) == "" {
+		return usageError{message: "--config is required"}
+	}
+	cfg, err := ci.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	report := ci.Report{Base: *base, Head: *head, Areas: map[string]bool{}}
+	files, err := ci.ChangedFiles(*root, *base, *head)
+	if err != nil {
+		// Fail open: an unresolvable comparison must never silently skip validation.
+		fmt.Fprintf(stderr, "warning: %v; enabling all areas\n", err)
+		for name := range cfg.Areas {
+			report.Areas[name] = true
+		}
+		report.Changed = true
+	} else {
+		report.Files = files
+		report.Changed = len(files) > 0
+		report.Areas = ci.Detect(cfg, files)
+	}
+	if *githubOutput {
+		data, err := json.Marshal(report.Areas)
+		if err != nil {
+			return fmt.Errorf("encode areas: %w", err)
+		}
+		fmt.Fprintf(stdout, "areas=%s\n", data)
+		fmt.Fprintf(stdout, "changed=%t\n", report.Changed)
+		for _, name := range sortedAreaNames(report.Areas) {
+			fmt.Fprintf(stdout, "area_%s=%t\n", name, report.Areas[name])
+		}
+		return nil
+	}
+	if *asJSON {
+		return printJSON(stdout, report)
+	}
+	fmt.Fprintf(stdout, "changed: %t (%d files)\n", report.Changed, len(report.Files))
+	for _, name := range sortedAreaNames(report.Areas) {
+		fmt.Fprintf(stdout, "%s: %t\n", name, report.Areas[name])
+	}
+	return nil
+}
+
+func sortedAreaNames(areas map[string]bool) []string {
+	names := make([]string, 0, len(areas))
+	for name := range areas {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func runReleaseMatrix(args []string, stdout io.Writer) error {
@@ -612,6 +692,7 @@ commands:
   validate     validate a product manifest
   version      resolve the product version
   release      matrix, build, verify, seal, or finalize release artifacts
+  ci           classify changed files into build areas for CI gating
   install      install a verified package
   update       upgrade to a newer verified version
   repair       reinstall the current version from cache

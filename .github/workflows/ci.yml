@@ -14,6 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed areas
+    uses: ./.github/workflows/reusable-changed-areas.yml
+    with:
+      config: .github/ci-areas.yaml
+      installer-ref: ${{ github.sha }}
+
   check:
     name: Check
     runs-on: ubuntu-24.04
@@ -33,6 +40,8 @@ jobs:
 
   cross-build:
     name: Cross-build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -52,6 +61,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Build
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == 'true'
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -63,6 +73,8 @@ jobs:
 
   platform-test:
     name: Test ${{ matrix.os }}
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -76,4 +88,5 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run tests
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == 'true'
         run: go test ./...

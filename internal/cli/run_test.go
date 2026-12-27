@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,4 +210,85 @@ func TestVersionCommandResolvesTagAndPrintsGithubOutput(t *testing.T) {
 	if code == 0 {
 		t.Fatal("expected mismatched version and tag to fail")
 	}
+}
+
+func TestCIAreas(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		commandArgs := append([]string{"-C", root}, args...)
+		if output, err := exec.Command("git", commandArgs...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.email", "ci@example.invalid")
+	git("config", "user.name", "CI")
+	if err := os.WriteFile(filepath.Join(root, "base.go"), []byte("package base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "base")
+	base := strings.TrimSpace(gitOutput(t, root, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(root, "docs.md"), []byte("docs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "docs")
+
+	configPath := filepath.Join(root, "areas.yaml")
+	if err := os.WriteFile(configPath, []byte("areas:\n  go:\n    - \"*.go\"\n  docs:\n    - \"*.md\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"ci", "areas", "--config", configPath, "--root", root, "--base", base, "--github-output"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "\"go\":false") {
+		t.Errorf("go area should be false, output = %s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "\"docs\":true") {
+		t.Errorf("docs area should be true, output = %s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "changed=true") {
+		t.Errorf("changed should be true, output = %s", stdout.String())
+	}
+}
+
+func TestCIAreasFailsOpenOnUnknownBase(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "areas.yaml")
+	if err := os.WriteFile(configPath, []byte("areas:\n  go:\n    - \"*.go\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"ci", "areas", "--config", configPath, "--root", root, "--base", "missing-revision", "--github-output"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "\"go\":true") {
+		t.Errorf("areas should fail open, output = %s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "warning") {
+		t.Errorf("fail open must warn on stderr, stderr = %s", stderr.String())
+	}
+}
+
+func TestCIAreasRequiresConfig(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"ci", "areas"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+}
+
+func gitOutput(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	commandArgs := append([]string{"-C", root}, args...)
+	output, err := exec.Command("git", commandArgs...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
 }
