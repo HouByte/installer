@@ -9,6 +9,8 @@ installer install   --manifest ... --release <RELEASE.json>
 installer update    --manifest ... --release <RELEASE.json>
 installer install   --manifest ... --version ... --archive ... --sha256 ...
 installer update    --manifest ... --version ... --archive ... --sha256 ...
+installer update    --manifest ... --latest --channel stable --prepare --events ndjson
+installer update    --manifest ... --release <prepared-release.json> --wait-pid <pid> [--wait-timeout 30s] [--relaunch ...] [--result-file ...] --events ndjson
 installer repair    --manifest ... [--target ...]
 installer rollback  --manifest ... [--target ...]
 installer uninstall --manifest ... [--purge-data]
@@ -17,12 +19,17 @@ installer status    --manifest ...
 
 `--latest` 通过清单的 `release_source` 查询最新版本；当前 GitHub 来源会读取 GitHub Release 中的 `update-<channel>.json`，再按当前目标选择归档。`--release RELEASE.json` 会自动校验产品、目标、版本、归档名和 SHA-256，并推导归档路径。也可以手动传入 `--version`、`--archive` 和 `--sha256`。目标平台默认由当前主机的 OS/arch 匹配；精确匹配优先于 `universal`，也可以用 `--target` 指定。生命周期命令支持 `--state-dir`，便于 CI 和本地隔离验证。
 
+`update --prepare` 只下载、校验并缓存目标版本，写出 prepared release 元数据，不替换当前安装；`--latest --prepare` 发现当前版本不低于 feed 最新版本时输出 `update.not_available`。`--events ndjson` 把可用/不可用版本、下载校验安装进度、ready/complete 和错误输出成逐行 JSON。helper 模式使用 `--release <prepared-release.json> --wait-pid <pid>`，等待应用正常退出后再执行替换；`--wait-timeout` 到期时保留旧版本并写失败结果。`--relaunch` 在提交成功后以独立进程启动新版本，在应用退出后更新失败时启动旧版本；`--result-file` 指定持久化结果路径，默认是 `<state-root>/update-result.json`。完整协议见[应用更新对接](updater-integration.md)。
+
 ## 状态布局
 
 ```text
 <state-root>/
   state.json
   journal.json
+  update-result.json
+  prepared/
+    <version>/<target-id>.json
   cache/
     <version>/
       <target-id>/
@@ -31,7 +38,9 @@ installer status    --manifest ...
         record.json
 ```
 
-状态文件记录当前版本、上一个版本、目标、归档 SHA-256、格式和安装时间。版本缓存保存已经校验并解包的 payload（`zip` / `tar.gz` / `dmg`）或原始 MSI 文件（`msi`），用于离线修复和回滚。事务备份目录与安装根目录同级，成功后即删除，不进入对象状态目录。
+状态文件记录当前版本、上一个版本、目标、归档 SHA-256、格式和安装时间。版本缓存保存已经校验并解包的 payload（`zip` / `tar.gz` / `dmg`）或原始 MSI 文件（`msi`），用于离线修复、回滚和 helper 更新。Prepared release 元数据把 manifest、目标、版本、渠道、归档哈希和已验证缓存绑定起来；后续 helper 只按该元数据重新校验缓存，不信任任意缓存路径。helper 完成参数和结果路径解析后，操作成功或失败都会写结果文件，默认写到状态目录。事务备份目录与安装根目录同级，成功后即删除，不进入对象状态目录。
+
+每个产品的状态根目录旁有 `.<state-root-basename>.lifecycle.lock`，由操作系统文件锁保护。安装、更新、修复、回滚、卸载、状态恢复、预下载和 helper 替换都先获取独占锁；同时出现第二个生命周期操作时直接返回 `another installer operation is in progress`，不会并发修改 journal、状态或缓存。
 
 包格式与生命周期：
 

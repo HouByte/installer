@@ -421,55 +421,6 @@ func runInstall(args []string, stdout, stderr io.Writer) error {
 	return printJSON(stdout, state)
 }
 
-func runUpdate(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	manifestPath := fs.String("manifest", "", "path to product.yaml")
-	stateDir := fs.String("state-dir", "", "override installer state directory")
-	target := fs.String("target", "", "target id")
-	version := fs.String("version", "", "version being installed")
-	archivePath := fs.String("archive", "", "local archive path or https URL")
-	sha := fs.String("sha256", "", "expected archive sha256")
-	releasePath := fs.String("release", "", "path to RELEASE.json; derives target, version, archive, and sha256")
-	latest := fs.Bool("latest", false, "resolve the latest release from manifest release_source")
-	channel := fs.String("channel", "", "update channel for --latest")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	m, err := loadManifest(*manifestPath)
-	if err != nil {
-		return err
-	}
-	engine, err := install.NewEngine(m, install.EngineOptions{StateRoot: *stateDir, Stderr: stderr})
-	if err != nil {
-		return err
-	}
-	var targetID, resolvedVersion, resolvedArchive, resolvedSHA string
-	if *latest {
-		if *releasePath != "" || *version != "" || *archivePath != "" || *sha != "" {
-			return usageError{message: "--latest cannot be combined with --release, --version, --archive, or --sha256"}
-		}
-		targetID, resolvedVersion, resolvedArchive, resolvedSHA, err = resolveLatestInputs(context.Background(), engine, m, *target, *channel, true)
-	} else {
-		if *releasePath == "" && (*version == "" || *archivePath == "" || *sha == "") {
-			return usageError{message: "provide --release, --latest, or all of --version, --archive, and --sha256"}
-		}
-		targetID, resolvedVersion, resolvedArchive, resolvedSHA, err = resolveInstallInputs(m, *releasePath, *target, *version, *archivePath, *sha)
-	}
-	if err != nil {
-		return err
-	}
-	state, err := engine.Update(context.Background(), install.UpdateOptions{
-		TargetID: targetID,
-		Version:  resolvedVersion,
-		Archive:  resolvedArchive,
-		SHA256:   resolvedSHA,
-	})
-	if err != nil {
-		return err
-	}
-	return printJSON(stdout, state)
-}
-
 func runRepair(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
 	manifestPath := fs.String("manifest", "", "path to product.yaml")
@@ -553,24 +504,41 @@ func runStatus(args []string, stdout, stderr io.Writer) error {
 	return printJSON(stdout, state)
 }
 
+type resolvedUpdate struct {
+	targetID string
+	version  string
+	archive  string
+	sha256   string
+	size     int64
+	channel  string
+}
+
 func resolveLatestInputs(ctx context.Context, engine *install.Engine, m *manifest.Manifest, explicitTarget, channelID string, preferInstalled bool) (string, string, string, string, error) {
+	resolved, err := resolveLatestRelease(ctx, engine, m, explicitTarget, channelID, preferInstalled)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	return resolved.targetID, resolved.version, resolved.archive, resolved.sha256, nil
+}
+
+func resolveLatestRelease(ctx context.Context, engine *install.Engine, m *manifest.Manifest, explicitTarget, channelID string, preferInstalled bool) (resolvedUpdate, error) {
 	if m.ReleaseSource == nil {
-		return "", "", "", "", fmt.Errorf("manifest %s has no release_source for --latest", m.Product.ID)
+		return resolvedUpdate{}, fmt.Errorf("manifest %s has no release_source for --latest", m.Product.ID)
 	}
 	if preferInstalled {
 		state, err := engine.Status()
 		if err == nil {
 			if explicitTarget != "" && explicitTarget != state.TargetID {
-				return "", "", "", "", fmt.Errorf("--target %q does not match installed target %q", explicitTarget, state.TargetID)
+				return resolvedUpdate{}, fmt.Errorf("--target %q does not match installed target %q", explicitTarget, state.TargetID)
 			}
 			explicitTarget = state.TargetID
 		} else if !errors.Is(err, install.ErrNotInstalled) {
-			return "", "", "", "", err
+			return resolvedUpdate{}, err
 		}
 	}
 	targetID, err := engine.ResolveTargetID(explicitTarget)
 	if err != nil {
-		return "", "", "", "", err
+		return resolvedUpdate{}, err
 	}
 	target, _ := m.Target(targetID)
 	if channelID == "" {
@@ -578,10 +546,10 @@ func resolveLatestInputs(ctx context.Context, engine *install.Engine, m *manifes
 	}
 	channel, ok := m.Channel(channelID)
 	if !ok {
-		return "", "", "", "", fmt.Errorf("unknown channel %q", channelID)
+		return resolvedUpdate{}, fmt.Errorf("unknown channel %q", channelID)
 	}
 	if !supportsChannel(target, channelID) {
-		return "", "", "", "", fmt.Errorf("target %s does not participate in channel %s", targetID, channelID)
+		return resolvedUpdate{}, fmt.Errorf("target %s does not participate in channel %s", targetID, channelID)
 	}
 	token := os.Getenv("GITHUB_TOKEN")
 	if token == "" {
@@ -589,7 +557,7 @@ func resolveLatestInputs(ctx context.Context, engine *install.Engine, m *manifes
 	}
 	feed, err := source.DefaultRegistry().LatestFeed(ctx, engine.HTTPClient, token, m.Product.ID, *m.ReleaseSource, channelID, channel.Prerelease)
 	if err != nil {
-		return "", "", "", "", err
+		return resolvedUpdate{}, err
 	}
 	var bestVersion semver.Version
 	var bestRelease *protocol.FeedRelease
@@ -598,7 +566,7 @@ func resolveLatestInputs(ctx context.Context, engine *install.Engine, m *manifes
 		candidateRelease := &feed.Releases[i]
 		version, err := semver.Parse(candidateRelease.Version)
 		if err != nil {
-			return "", "", "", "", fmt.Errorf("feed release %s: %w", candidateRelease.Version, err)
+			return resolvedUpdate{}, fmt.Errorf("feed release %s: %w", candidateRelease.Version, err)
 		}
 		for j := range candidateRelease.Targets {
 			candidateTarget := &candidateRelease.Targets[j]
@@ -616,9 +584,9 @@ func resolveLatestInputs(ctx context.Context, engine *install.Engine, m *manifes
 		}
 	}
 	if bestTarget == nil || bestRelease == nil {
-		return "", "", "", "", fmt.Errorf("no release in channel %s contains target %s", channelID, targetID)
+		return resolvedUpdate{}, fmt.Errorf("no release in channel %s contains target %s", channelID, targetID)
 	}
-	return targetID, bestRelease.Version, bestTarget.URL, bestTarget.SHA256, nil
+	return resolvedUpdate{targetID: targetID, version: bestRelease.Version, archive: bestTarget.URL, sha256: bestTarget.SHA256, size: bestTarget.Size, channel: channelID}, nil
 }
 
 func supportsChannel(target *manifest.Target, channel string) bool {

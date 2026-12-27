@@ -8,7 +8,7 @@ import (
 )
 
 func TestSchemasCompile(t *testing.T) {
-	for _, name := range []string{"product.schema.json", "release.schema.json", "update-feed.schema.json"} {
+	for _, name := range []string{"product.schema.json", "release.schema.json", "update-feed.schema.json", "prepared-release.schema.json", "update-event.schema.json", "update-result.schema.json"} {
 		data, err := FS.ReadFile(name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)

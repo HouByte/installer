@@ -14,8 +14,15 @@ import (
 )
 
 func (e *Engine) ensureCachedMSI(ctx context.Context, target *manifest.Target, version, source, expectedSHA string) (string, error) {
+	return e.ensureCachedMSIWithProgress(ctx, target, version, source, expectedSHA, 0, nil)
+}
+
+func (e *Engine) ensureCachedMSIWithProgress(ctx context.Context, target *manifest.Target, version, source, expectedSHA string, expectedSize int64, progress ProgressFunc) (string, error) {
 	if err := validateSHA256(expectedSHA); err != nil {
-		return "", err
+		return "", withCode(ErrorInstallFailed, err)
+	}
+	if expectedSize < 0 {
+		return "", errorf(ErrorPackageSize, "package size must not be negative")
 	}
 	cacheDir := e.cacheDir(version, target.ID)
 	artifactName, err := manifest.RenderTemplate(target.Package.Artifact, manifest.TemplateVars(e.Manifest, target, version))
@@ -30,6 +37,7 @@ func (e *Engine) ensureCachedMSI(ctx context.Context, target *manifest.Target, v
 		Format:        target.Package.Format,
 	}
 	if cached, err := e.verifyMSICache(cacheDir, &record); err == nil {
+		reportPhase(progress, "verifying", expectedSize)
 		return cached, nil
 	}
 	if err := e.secureStateRoots(); err != nil {
@@ -40,17 +48,25 @@ func (e *Engine) ensureCachedMSI(ctx context.Context, target *manifest.Target, v
 		return "", fmt.Errorf("create package work directory: %w", err)
 	}
 	defer os.RemoveAll(work)
-	archivePath, cleanup, err := e.fetchArchive(ctx, source, work)
+	archivePath, cleanup, err := e.fetchArchiveWithProgress(ctx, source, work, expectedSize, progress)
 	if err != nil {
-		return "", err
+		return "", withCode(ErrorDownloadFailed, err)
 	}
 	defer cleanup()
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return "", errorf(ErrorDownloadFailed, "inspect downloaded package: %v", err)
+	}
+	if expectedSize > 0 && info.Size() != expectedSize {
+		return "", errorf(ErrorPackageSize, "package size mismatch: expected %d, got %d", expectedSize, info.Size())
+	}
+	reportPhase(progress, "verifying", info.Size())
 	actualSHA, err := archive.HashFile(archivePath)
 	if err != nil {
 		return "", err
 	}
 	if actualSHA != expectedSHA {
-		return "", fmt.Errorf("archive sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
+		return "", errorf(ErrorChecksumMismatch, "archive sha256 mismatch: expected %s, got %s", expectedSHA, actualSHA)
 	}
 	tmpCache, err := os.MkdirTemp(filepath.Join(e.StateRoot, "cache"), ".incoming-")
 	if err != nil {
@@ -234,13 +250,22 @@ func (e *Engine) installMSI(ctx context.Context, target *manifest.Target, versio
 }
 
 func (e *Engine) updateMSI(ctx context.Context, current *State, target *manifest.Target, version, source, sha, installRoot string) (*State, error) {
-	msiPath, err := e.ensureCachedMSI(ctx, target, version, source, sha)
+	return e.updateMSIWithProgress(ctx, current, target, version, source, sha, installRoot, 0, nil)
+}
+
+func (e *Engine) updateMSIWithProgress(ctx context.Context, current *State, target *manifest.Target, version, source, sha, installRoot string, expectedSize int64, progress ProgressFunc) (*State, error) {
+	msiPath, err := e.ensureCachedMSIWithProgress(ctx, target, version, source, sha, expectedSize, progress)
 	if err != nil {
 		return nil, err
 	}
 	if err := e.verifySignature(ctx, target, msiPath); err != nil {
 		return nil, err
 	}
+	reportPhase(progress, "installing", expectedSize)
+	return e.applyMSIUpdate(ctx, current, target, version, sha, installRoot, msiPath)
+}
+
+func (e *Engine) applyMSIUpdate(ctx context.Context, current *State, target *manifest.Target, version, sha, installRoot, msiPath string) (*State, error) {
 	if err := e.runMSI(ctx, e.msiInstallArgs(target, msiPath, installRoot, false)...); err != nil {
 		return nil, fmt.Errorf("update msi: %w", err)
 	}

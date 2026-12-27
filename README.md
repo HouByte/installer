@@ -99,6 +99,14 @@ make build
 ./bin/installer install --manifest product.yaml --latest --channel stable
 ./bin/installer update  --manifest product.yaml --latest --channel stable
 
+# 应用内更新：先预下载并校验；应用退出后由 helper 替换，并重启新版本或失败时的旧版本
+./bin/installer update --manifest product.yaml --latest --channel stable \
+  --prepare --events ndjson
+./bin/installer update --manifest product.yaml \
+  --release <prepared-release.json> --wait-pid <pid> \
+  --wait-timeout 30s --relaunch <absolute-app-path> \
+  --result-file <update-result.json> --events ndjson
+
 # 也可以直接使用发布目录里的 RELEASE.json
 ./bin/installer install --manifest product.yaml \
   --release release-dist/linux-amd64/RELEASE.json

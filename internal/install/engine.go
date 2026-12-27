@@ -13,6 +13,7 @@ import (
 
 	"github.com/HouByte/installer/internal/manifest"
 	"github.com/HouByte/installer/internal/platform"
+	"github.com/HouByte/installer/internal/protocol"
 	"github.com/HouByte/installer/internal/semver"
 )
 
@@ -114,10 +115,13 @@ type InstallOptions struct {
 
 // UpdateOptions configures an upgrade over an existing install.
 type UpdateOptions struct {
-	TargetID string
-	Version  string
-	Archive  string
-	SHA256   string
+	TargetID    string
+	Version     string
+	Archive     string
+	SHA256      string
+	ArchiveSize int64
+	Prepared    *protocol.PreparedRelease
+	Progress    ProgressFunc
 }
 
 // RepairOptions configures a local reinstall from the cached payload.
@@ -138,6 +142,11 @@ type UninstallOptions struct {
 
 // Install performs a fresh installation.
 func (e *Engine) Install(ctx context.Context, opts InstallOptions) (*State, error) {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.release() }()
 	if err := e.recoverJournal(); err != nil {
 		return nil, err
 	}
@@ -195,6 +204,34 @@ func (e *Engine) Install(ctx context.Context, opts InstallOptions) (*State, erro
 
 // Update installs a strictly newer version while preserving user data.
 func (e *Engine) Update(ctx context.Context, opts UpdateOptions) (*State, error) {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.release() }()
+	if opts.Prepared != nil {
+		prepared := opts.Prepared
+		if err := prepared.Validate(); err != nil {
+			return nil, fmt.Errorf("prepared release: %w", err)
+		}
+		if prepared.ProductID != e.Manifest.Product.ID {
+			return nil, errorf(ErrorTargetMismatch, "prepared product %q does not match manifest %q", prepared.ProductID, e.Manifest.Product.ID)
+		}
+		if opts.TargetID != "" && opts.TargetID != prepared.TargetID {
+			return nil, errorf(ErrorTargetMismatch, "target %q does not match prepared target %q", opts.TargetID, prepared.TargetID)
+		}
+		if opts.Version != "" && opts.Version != prepared.Version {
+			return nil, errorf(ErrorTargetMismatch, "version %q does not match prepared version %q", opts.Version, prepared.Version)
+		}
+		if opts.SHA256 != "" && opts.SHA256 != prepared.ArchiveSHA256 {
+			return nil, errorf(ErrorTargetMismatch, "sha256 does not match prepared release")
+		}
+		opts.TargetID = prepared.TargetID
+		opts.Version = prepared.Version
+		opts.Archive = ""
+		opts.SHA256 = prepared.ArchiveSHA256
+		opts.ArchiveSize = prepared.ArchiveSize
+	}
 	if err := e.recoverJournal(); err != nil {
 		return nil, err
 	}
@@ -222,15 +259,47 @@ func (e *Engine) Update(ctx context.Context, opts UpdateOptions) (*State, error)
 		return nil, err
 	}
 	if target.Package.Format == "msi" {
-		return e.updateMSI(ctx, current, target, opts.Version, opts.Archive, opts.SHA256, installRoot)
+		if opts.Prepared != nil {
+			cacheDir := e.cacheDir(opts.Version, target.ID)
+			record, err := e.cacheRecordFor(target, opts.Version, opts.SHA256)
+			if err != nil {
+				return nil, err
+			}
+			reportPhase(opts.Progress, "verifying", opts.ArchiveSize)
+			msiPath, err := e.verifyMSICache(cacheDir, &record)
+			if err != nil {
+				return nil, withCode(ErrorCacheInvalid, fmt.Errorf("verify prepared cache: %w", err))
+			}
+			if err := e.verifySignature(ctx, target, msiPath); err != nil {
+				return nil, err
+			}
+			reportPhase(opts.Progress, "installing", opts.ArchiveSize)
+			return e.applyMSIUpdate(ctx, current, target, opts.Version, opts.SHA256, installRoot, msiPath)
+		}
+		return e.updateMSIWithProgress(ctx, current, target, opts.Version, opts.Archive, opts.SHA256, installRoot, opts.ArchiveSize, opts.Progress)
 	}
-	payloadDir, err := e.ensureCachedPayload(ctx, target, opts.Version, opts.Archive, opts.SHA256)
-	if err != nil {
-		return nil, err
+	var payloadDir string
+	if opts.Prepared != nil {
+		cacheDir := e.cacheDir(opts.Version, target.ID)
+		record, err := e.cacheRecordFor(target, opts.Version, opts.SHA256)
+		if err != nil {
+			return nil, err
+		}
+		reportPhase(opts.Progress, "verifying", opts.ArchiveSize)
+		payloadDir, err = e.verifyCache(cacheDir, target, &record)
+		if err != nil {
+			return nil, withCode(ErrorCacheInvalid, fmt.Errorf("verify prepared cache: %w", err))
+		}
+	} else {
+		payloadDir, err = e.ensureCachedPayloadWithProgress(ctx, target, opts.Version, opts.Archive, opts.SHA256, opts.ArchiveSize, opts.Progress)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := e.verifyCachedPayloadSignature(ctx, target, payloadDir); err != nil {
 		return nil, err
 	}
+	reportPhase(opts.Progress, "installing", opts.ArchiveSize)
 	record := VersionRecord{
 		Version:       opts.Version,
 		ArchiveSHA256: opts.SHA256,
@@ -250,6 +319,11 @@ func (e *Engine) Update(ctx context.Context, opts UpdateOptions) (*State, error)
 
 // Repair reinstalls the current version from its verified local cache.
 func (e *Engine) Repair(opts RepairOptions) (*State, error) {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.release() }()
 	if err := e.recoverJournal(); err != nil {
 		return nil, err
 	}
@@ -288,6 +362,11 @@ func (e *Engine) Repair(opts RepairOptions) (*State, error) {
 
 // Rollback swaps current and previous versions using verified local caches.
 func (e *Engine) Rollback(opts RollbackOptions) (*State, error) {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.release() }()
 	if err := e.recoverJournal(); err != nil {
 		return nil, err
 	}
@@ -332,6 +411,11 @@ func (e *Engine) Rollback(opts RollbackOptions) (*State, error) {
 
 // Status returns committed installation state after recovering any interrupted transaction.
 func (e *Engine) Status() (*State, error) {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.release() }()
 	if err := e.recoverJournal(); err != nil {
 		return nil, err
 	}

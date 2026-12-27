@@ -10,6 +10,11 @@ import (
 
 // Uninstall removes the installation and installer state while preserving data by default.
 func (e *Engine) Uninstall(opts UninstallOptions) error {
+	lock, err := e.acquireStateLock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.release() }()
 	if err := e.recoverJournal(); err != nil {
 		return err
 	}
