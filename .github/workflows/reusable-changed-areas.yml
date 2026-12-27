@@ -62,8 +62,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/.installer"
-          go run ./cmd/installer ci areas \
+          report="$(go run ./cmd/installer ci areas \
             --config "$CONFIG_PATH" \
             --root "$GITHUB_WORKSPACE" \
             --base "$BASE_SHA" \
-            --github-output >> "$GITHUB_OUTPUT"
+            --github-output)"
+          printf '%s\n' "$report" >> "$GITHUB_OUTPUT"
+          echo "detected areas:"
+          printf '%s\n' "$report"
