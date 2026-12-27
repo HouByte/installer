@@ -61,7 +61,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Build
-        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == 'true'
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == true
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -88,5 +88,5 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run tests
-        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == 'true'
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').go == true
         run: go test ./...

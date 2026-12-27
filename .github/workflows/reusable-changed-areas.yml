@@ -57,7 +57,7 @@ jobs:
       - name: Classify changed files
         id: detect
         env:
-          BASE_SHA: ${{ inputs.base || github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
           CONFIG_PATH: ${{ github.workspace }}/${{ inputs.config }}
         run: |
           set -euo pipefail
