@@ -79,8 +79,9 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      # macOS runs in macos-platform.yml so hosted-runner capacity cannot block PRs.
       matrix:
-        os: [macos-15, windows-2022]
+        os: [windows-2022]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
