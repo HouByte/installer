@@ -41,15 +41,15 @@ jobs:
       areas: ${{ steps.detect.outputs.areas }}
       changed: ${{ steps.detect.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: HouByte/installer
           ref: ${{ inputs.installer-ref }}
           path: .installer
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: .installer/go.mod
           cache: true

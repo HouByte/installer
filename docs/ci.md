@@ -118,7 +118,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package desktop app
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: ./scripts/package-release.sh macos
