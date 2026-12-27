@@ -95,15 +95,15 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       version: ${{ steps.matrix.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: product
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: HouByte/installer
           ref: ${{ inputs.installer-ref }}
           path: .installer
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: .installer/go.mod
           cache: true
@@ -178,20 +178,21 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: product
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: HouByte/installer
           ref: ${{ inputs.installer-ref }}
           path: .installer
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go_version || '1.24.x' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node_version || '24' }}
+          package-manager-cache: false
       - name: Import Apple signing certificate
         if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
         shell: bash
@@ -252,7 +253,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/.installer"
           go run ./cmd/installer "${args[@]}"
       - name: Upload target artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.id }}
           path: ${{ inputs.dist }}/
@@ -280,21 +281,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: product
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: HouByte/installer
           ref: ${{ inputs.installer-ref }}
           path: .installer
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: .installer/go.mod
           cache: true
           cache-dependency-path: .installer/go.sum
       - name: Download target artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: ${{ inputs.dist }}
@@ -327,7 +328,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/.installer"
           go run ./cmd/installer "${args[@]}"
       - name: Upload release bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-bundle
           path: ${{ inputs.dist }}/
