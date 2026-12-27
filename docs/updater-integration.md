@@ -17,7 +17,8 @@
 | 预下载并通知应用“更新已准备好” | 已支持 (`update --prepare`) |
 | helper 等待应用退出、替换后重启 | 已支持 (`--wait-pid`、`--relaunch`) |
 | 重启后向应用回传更新结果 | 已支持 (`update-result.json`) |
-| 已是最新版本 | 已支持 (`update.not_available`，`--latest --prepare`) |
+| 应用提供当前运行版本，安装器统一决策 | 已支持 (`--current-version`) |
+| 已是最新版本 | 已支持 (`update.not_available`，`--latest` 的普通与 `--prepare` 模式) |
 | Windows Restart Manager 外部更新兜底 | 未实现，见第 6 步 |
 | macOS codesign / Windows Authenticode 校验 | 可选启用（清单 `signing.verify`）；未配置时跳过 |
 
@@ -46,12 +47,14 @@
 - 从 GitHub Release 发现版本、下载归档、SHA-256 校验。
 - 安全解包、版本缓存、暂存替换、journal 恢复、回滚、修复和卸载。
 - 可复用发布工作流和对发布产物的校验。
+- 读取并校验当前运行版本事实，比较 feed 最新版本与当前版本，并决定继续更新、正常结束还是拒绝更新。
 
 ### 共享平台提供的 helper 协议
 
 下面这些由安装器实现，Flanker 通过命令、NDJSON 和结果文件使用：
 
 - `prepare` / 预下载并校验，返回准备好的 release 元数据。
+- `--current-version` 输入协议与安装器内的统一版本决策。
 - `update.progress` 等 NDJSON 进度事件回调。
 - `--wait-pid`、超时中止、`--relaunch` 和 `update-result.json` 写入。
 
@@ -124,7 +127,8 @@ Flanker 打包时应携带对应平台的 `installer` helper，并携带一份�
 ```sh
 # 预下载并校验，输出 NDJSON 事件
 installer update --manifest release/product.yaml \
-  --latest --channel stable --prepare --events ndjson
+  --latest --channel stable --prepare \
+  --current-version <app-running-version> --events ndjson
 
 # 应用退出后执行替换并重启
 installer update --manifest release/product.yaml \
@@ -135,7 +139,33 @@ installer update --manifest release/product.yaml \
 
 `--prepare` 会下载归档、校验大小与 SHA-256、安全解包、写入版本缓存，并在配置签名校验时提前验证签名；它不会改动现有安装。成功后事件流包含 `update.ready`，其中的 `release` 是私有的 prepared release 元数据文件，结构由 `schemas/prepared-release.schema.json` 约束。普通 `--release RELEASE.json` 仍用于发布目录里的标准发布元数据。
 
-`--latest --prepare` 会先比较当前安装版本。当前版本已经等于或高于 feed 最新版本时，不下载、不写 prepared 元数据；NDJSON 模式发出 `update.not_available`（带 `version` 和 `current_version`），普通模式输出 `available: false`。
+### 当前运行版本与版本决策
+
+应用内 updater 通过 `--current-version` 把应用实际正在运行的版本交给安装器，例如：
+
+```sh
+installer update --manifest release/product.yaml \
+  --latest --channel stable --prepare \
+  --current-version 0.0.3 --events ndjson
+```
+
+职责边界如下：
+
+- 产品应用只提供“当前运行的是哪个版本”这一事实；它不比较版本大小，也不决定是否更新。
+- 安装器读取 installer state，核对应用提供的事实与 state，使用统一的 SemVer 规则比较 feed 最新版本和当前版本，并决定后续行为。
+- `--current-version` 使用不带 `v` 前缀的严格 SemVer 2.0.0。非法值（包括空字符串）发出 `update.error`，错误码为 `invalid_current_version`，退出码非零；安装器不查询 feed 或归档，也不发 `update.available` 或 `update.ready`。
+- `--current-version` 只允许与 `--latest` 一起使用。与 `--release`、显式 `--version` / `--archive` / `--sha256` 或 helper 模式组合时按 usage error 失败，退出码为 2，不查询 feed 或归档。
+
+安装器按以下规则处理 installer state：
+
+1. 有 state 且传入 `--current-version`：两者必须逐字一致。一致时使用该版本做比较；不一致时发出 `installed_version_mismatch`，退出码非零，不查询 feed 或归档。
+2. 有 state 且未传入 `--current-version`：保持兼容行为，使用 `state.Current.Version`。
+3. 没有 state 且未传入 `--current-version`：发出 `current_version_required`，退出码非零，不查询 feed 或归档。
+4. 没有 state 但传入 `--current-version`：可用于判断是否已是最新版本。feed 最新版本不高于当前版本时正常结束；feed 最新版本高于当前版本时不能准备无法 apply 的结果，发出 `unmanaged_installation`，退出码非零，不下载归档。隐式纳管或升级未纳管构建应另立显式 adoption 契约。
+
+feed 最新版本等于或低于当前版本时，普通 `update --latest` 与 `update --latest --prepare` 都正常结束。NDJSON 模式只发出 `update.not_available`（带 `version`、`current_version`、`channel`），退出码为 0；普通模式输出 `available: false`。该路径不查询归档、不下载、不写 prepared 元数据，也不发 `update.available` 或 `update.ready`。
+
+feed 有可用的更高版本且安装由 installer 管理时，普通 update 和 `--prepare` 都使用同一个决策结果继续各自流程。所有失败都发生在 `update.available` 之前：`update.error` 保持非零退出码，`update.not_available` 保持退出码 0。
 
 `--wait-pid` 会先等待指定应用进程消失。默认超时 30 秒，可用 `--wait-timeout` 覆盖；超时后不会继续替换或启动新进程，而是写入失败结果并退出。`--relaunch` 只允许与 `--wait-pid` 一起使用，路径必须是已存在的绝对路径：更新成功时启动新版本；应用已经退出后替换失败时，先写失败结果再启动旧版本。如果应用仍在运行（例如等待超时），不会重复启动。`--result-file` 也要求 `--wait-pid`；省略时写到 `<state-root>/update-result.json`。结果路径必须位于安装目录之外，避免结果文件跟随新旧版本目录被替换。
 
@@ -147,6 +177,7 @@ NDJSON 事件写到标准输出，每行一个 JSON。错误事件仍保留非�
 
 ```json
 {"event":"update.available","version":"0.2.0","channel":"stable"}
+{"event":"update.not_available","version":"0.0.2","current_version":"0.0.3","channel":"stable"}
 {"event":"update.progress","phase":"downloading","downloaded":1048576,"total":8388608}
 {"event":"update.progress","phase":"verifying","downloaded":8388608,"total":8388608}
 {"event":"update.ready","version":"0.2.0","release":"/path/to/prepared-release.json","sha256":"..."}
@@ -154,6 +185,8 @@ NDJSON 事件写到标准输出，每行一个 JSON。错误事件仍保留非�
 ```
 
 实际事件还包括 `update.not_available`、`update.complete`，以及 `phase: "waiting"` 的 `update.progress`。进度阶段为 `waiting`、`downloading`、`verifying`、`installing`；已知字节数时，下载和校验事件带 `downloaded` / `total`。事件结构由 `schemas/update-event.schema.json` 约束。
+
+当前运行版本相关错误码为 `invalid_current_version`、`installed_version_mismatch`、`current_version_required` 和 `unmanaged_installation`。错误事件沿用 `update.error` 的 `code` / `message` 字段，不增加协议字段。
 
 Flanker 后端读取 helper 的每行 JSON，并通过 Wails event（例如 `flanker:update-progress`）转发给前端。Flanker 前端只负责展示阶段、百分比、错误和“重启更新”按钮，不直接下载或替换文件。
 

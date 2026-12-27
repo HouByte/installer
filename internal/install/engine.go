@@ -246,9 +246,11 @@ func (e *Engine) Update(ctx context.Context, opts UpdateOptions) (*State, error)
 	if _, err := semver.Parse(opts.Version); err != nil {
 		return nil, fmt.Errorf("invalid version: %w", err)
 	}
-	oldVersion, _ := semver.Parse(current.Current.Version)
-	newVersion, _ := semver.Parse(opts.Version)
-	switch compare := semver.Compare(newVersion, oldVersion); {
+	compare, err := compareReleaseVersions(opts.Version, current.Current.Version)
+	if err != nil {
+		return nil, err
+	}
+	switch {
 	case compare == 0:
 		return nil, fmt.Errorf("version %s is already installed; use repair", opts.Version)
 	case compare < 0:

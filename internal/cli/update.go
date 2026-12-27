@@ -14,7 +14,6 @@ import (
 
 	"github.com/HouByte/installer/internal/install"
 	"github.com/HouByte/installer/internal/protocol"
-	"github.com/HouByte/installer/internal/semver"
 	"github.com/HouByte/installer/internal/updater"
 )
 
@@ -24,21 +23,23 @@ var (
 )
 
 type updateArguments struct {
-	manifestPath string
-	stateDir     string
-	target       string
-	version      string
-	archivePath  string
-	sha256       string
-	releasePath  string
-	latest       bool
-	channel      string
-	prepare      bool
-	events       string
-	waitPID      int
-	waitTimeout  time.Duration
-	relaunch     string
-	resultFile   string
+	manifestPath      string
+	stateDir          string
+	target            string
+	version           string
+	archivePath       string
+	sha256            string
+	releasePath       string
+	latest            bool
+	channel           string
+	currentVersion    string
+	currentVersionSet bool
+	prepare           bool
+	events            string
+	waitPID           int
+	waitTimeout       time.Duration
+	relaunch          string
+	resultFile        string
 }
 
 type eventStream struct {
@@ -108,6 +109,7 @@ func parseUpdateArguments(args []string) (updateArguments, error) {
 	fs.StringVar(&cfg.releasePath, "release", "", "RELEASE.json or prepared update metadata")
 	fs.BoolVar(&cfg.latest, "latest", false, "resolve the latest release from manifest release_source")
 	fs.StringVar(&cfg.channel, "channel", "", "update channel for --latest")
+	fs.StringVar(&cfg.currentVersion, "current-version", "", "currently running version (strict SemVer without v; requires --latest)")
 	fs.BoolVar(&cfg.prepare, "prepare", false, "predownload and verify without replacing the installation")
 	fs.StringVar(&cfg.events, "events", "", "event output format (ndjson)")
 	fs.IntVar(&cfg.waitPID, "wait-pid", 0, "wait for this application pid before replacing files")
@@ -117,8 +119,28 @@ func parseUpdateArguments(args []string) (updateArguments, error) {
 	if err := parse(fs, args); err != nil {
 		return updateArguments{}, err
 	}
+	conflictingVersionInput := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "current-version":
+			cfg.currentVersionSet = true
+		case "release", "version", "archive", "sha256":
+			conflictingVersionInput = true
+		}
+	})
 	if cfg.events != "" && cfg.events != "ndjson" {
 		return updateArguments{}, usageError{message: "--events must be ndjson"}
+	}
+	if cfg.currentVersionSet {
+		if !cfg.latest {
+			return updateArguments{}, usageError{message: "--current-version requires --latest"}
+		}
+		if conflictingVersionInput {
+			return updateArguments{}, usageError{message: "--current-version cannot be combined with --release, --version, --archive, or --sha256"}
+		}
+		if cfg.waitPID > 0 {
+			return updateArguments{}, usageError{message: "--current-version cannot be used in helper mode"}
+		}
 	}
 	if cfg.waitPID < 0 {
 		return updateArguments{}, usageError{message: "--wait-pid must be positive"}
@@ -163,9 +185,35 @@ func runUpdate(args []string, stdout, stderr io.Writer) error {
 	if cfg.waitPID > 0 {
 		return runHelperUpdate(ctx, engine, cfg, events, fail)
 	}
+	if cfg.latest {
+		if err := validateLatestArguments(cfg); err != nil {
+			return fail(err)
+		}
+	}
+	var runningVersion *install.RunningVersion
+	if cfg.latest {
+		var provided *string
+		if cfg.currentVersionSet {
+			provided = &cfg.currentVersion
+		}
+		resolvedVersion, err := engine.ResolveRunningVersion(provided)
+		if err != nil {
+			return fail(err)
+		}
+		runningVersion = &resolvedVersion
+	}
 	resolved, prepared, err := resolveUpdateInputs(engine, cfg)
 	if err != nil {
 		return fail(err)
+	}
+	if cfg.latest {
+		decision, err := engine.DecideUpdate(*runningVersion, resolved.version)
+		if err != nil {
+			return fail(err)
+		}
+		if !decision.Available {
+			return reportUpdateNotAvailable(stdout, events, resolved.version, decision.CurrentVersion, resolved.channel)
+		}
 	}
 	if cfg.prepare {
 		if prepared != nil {
@@ -174,34 +222,6 @@ func runUpdate(args []string, stdout, stderr io.Writer) error {
 		channel := resolved.channel
 		if channel == "" {
 			channel = m.DefaultChannel()
-		}
-		if cfg.latest {
-			if state, statusErr := engine.Status(); statusErr == nil {
-				newer, compareErr := newerRelease(resolved.version, state.Current.Version)
-				if compareErr == nil && !newer {
-					result := struct {
-						Available      bool   `json:"available"`
-						Version        string `json:"version"`
-						CurrentVersion string `json:"current_version"`
-						Channel        string `json:"channel"`
-					}{
-						Available:      false,
-						Version:        resolved.version,
-						CurrentVersion: state.Current.Version,
-						Channel:        channel,
-					}
-					if events.enabled {
-						events.emit(protocol.UpdateEvent{Event: "update.not_available", Version: resolved.version, CurrentVersion: state.Current.Version, Channel: channel})
-						if events.err != nil {
-							return events.err
-						}
-						return nil
-					}
-					return printJSON(stdout, result)
-				}
-			} else if !errors.Is(statusErr, install.ErrNotInstalled) {
-				return fail(statusErr)
-			}
 		}
 		events.emit(protocol.UpdateEvent{Event: "update.available", Version: resolved.version, Channel: channel})
 		result, err := engine.Prepare(ctx, install.PrepareOptions{
@@ -284,8 +304,8 @@ func resolveUpdateInputs(engine *install.Engine, cfg updateArguments) (resolvedU
 	var resolved resolvedUpdate
 	var err error
 	if cfg.latest {
-		if cfg.releasePath != "" || cfg.version != "" || cfg.archivePath != "" || cfg.sha256 != "" {
-			return resolvedUpdate{}, nil, usageError{message: "--latest cannot be combined with --release, --version, --archive, or --sha256"}
+		if err := validateLatestArguments(cfg); err != nil {
+			return resolvedUpdate{}, nil, err
 		}
 		resolved, err = resolveLatestRelease(context.Background(), engine, engine.Manifest, cfg.target, cfg.channel, true)
 	} else {
@@ -322,15 +342,40 @@ func releaseKind(path string) string {
 }
 
 func newerRelease(available, current string) (bool, error) {
-	availableVersion, err := semver.Parse(available)
-	if err != nil {
-		return false, err
+	return install.NewerRelease(available, current)
+}
+
+func validateLatestArguments(cfg updateArguments) error {
+	if cfg.releasePath != "" || cfg.version != "" || cfg.archivePath != "" || cfg.sha256 != "" {
+		return usageError{message: "--latest cannot be combined with --release, --version, --archive, or --sha256"}
 	}
-	currentVersion, err := semver.Parse(current)
-	if err != nil {
-		return false, err
+	return nil
+}
+
+func reportUpdateNotAvailable(stdout io.Writer, events *eventStream, version, currentVersion, channel string) error {
+	if events.enabled {
+		events.emit(protocol.UpdateEvent{
+			Event:          "update.not_available",
+			Version:        version,
+			CurrentVersion: currentVersion,
+			Channel:        channel,
+		})
+		if events.err != nil {
+			return events.err
+		}
+		return nil
 	}
-	return semver.Compare(availableVersion, currentVersion) > 0, nil
+	return printJSON(stdout, struct {
+		Available      bool   `json:"available"`
+		Version        string `json:"version"`
+		CurrentVersion string `json:"current_version"`
+		Channel        string `json:"channel"`
+	}{
+		Available:      false,
+		Version:        version,
+		CurrentVersion: currentVersion,
+		Channel:        channel,
+	})
 }
 
 func runHelperUpdate(ctx context.Context, engine *install.Engine, cfg updateArguments, events *eventStream, fail func(error) error) error {
