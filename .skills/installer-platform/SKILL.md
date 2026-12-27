@@ -9,6 +9,8 @@ description: Design, implement, review, or extend the shared installer and relea
 
 Read `AGENTS.md`, then the relevant contract in `schemas/` and the closest implementation package under `internal/`.
 
+CI scheduling questions (skipping unchanged build or packaging work) belong to `internal/ci/`, `docs/ci.md`, and `.github/workflows/reusable-changed-areas.yml`.
+
 ## Non-negotiable boundaries
 
 1. Generic code must not contain product IDs, product paths, bundle IDs, signing identities, or Flanker-only branches.

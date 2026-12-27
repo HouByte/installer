@@ -8,6 +8,7 @@
 4. 把 `build.steps` 替换为产品实际构建命令，并调整 `build.outputs`、`package` 和 `install`。
 5. 保留 `.github/workflows/release.yml`，它只调用共享发布工作流。
 6. 在产品和产品环境中配置签名、公证、GitHub Release 权限和产品专属测试。
+7. 可选：把 `ci/areas.yaml` 复制到产品仓库并按自己的目录结构改写，再按 [CI 改动裁剪](https://github.com/HouByte/installer/blob/main/docs/ci.md) 接上共享的改动检测，让只改文档的提交跳过重编译和重打包。
 
 复制后先运行：
 

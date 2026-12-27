@@ -28,6 +28,7 @@ When behavior and documentation disagree, fix the implementation and contract to
 - `internal/archive/`: safe archive extraction and deterministic packaging.
 - `internal/install/`: install/update/repair/rollback/uninstall engine and state.
 - `internal/release/`: manifest-driven build matrix, build, finalize, and verification.
+- `internal/ci/`: changed-file classification that lets CI skip unchanged work.
 - `internal/platform/`: OS path resolution and process environment helpers.
 - `schemas/`: JSON Schemas for product manifests, release metadata, and update feeds.
 - `tests/fixtures/`: generic product fixtures used by repository CI.

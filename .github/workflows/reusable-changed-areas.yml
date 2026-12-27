@@ -1,0 +1,69 @@
+name: Detect changed areas
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Path to the CI area config file in the caller repository
+        required: true
+        type: string
+      installer-ref:
+        description: Git ref of HouByte/installer that provides the classifier
+        required: false
+        type: string
+        default: main
+      base:
+        description: Base revision to compare against; defaults to the pull request base
+        required: false
+        type: string
+        default: ""
+    outputs:
+      areas:
+        description: JSON object mapping every configured area to a boolean
+        value: ${{ jobs.detect.outputs.areas }}
+      changed:
+        description: Whether the comparison found any changed file
+        value: ${{ jobs.detect.outputs.changed }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-changed-areas
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    name: Detect changed areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      areas: ${{ steps.detect.outputs.areas }}
+      changed: ${{ steps.detect.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: HouByte/installer
+          ref: ${{ inputs.installer-ref }}
+          path: .installer
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .installer/go.mod
+          cache: true
+          cache-dependency-path: .installer/go.sum
+      - name: Classify changed files
+        id: detect
+        env:
+          BASE_SHA: ${{ inputs.base || github.event.pull_request.base.sha }}
+          CONFIG_PATH: ${{ github.workspace }}/${{ inputs.config }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer ci areas \
+            --config "$CONFIG_PATH" \
+            --root "$GITHUB_WORKSPACE" \
+            --base "$BASE_SHA" \
+            --github-output >> "$GITHUB_OUTPUT"

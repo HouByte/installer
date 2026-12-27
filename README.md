@@ -274,6 +274,7 @@ jobs:
 - [安装生命周期](docs/lifecycle.md)
 - [发布协议](docs/release-protocol.md)
 - [CI 与发布流程](docs/release-pipeline.md)
+- [CI 改动裁剪](docs/ci.md)
 - [新产品接入](docs/product-onboarding.md)
 - [应用更新对接](docs/updater-integration.md)
 

@@ -13,6 +13,8 @@
 
 ## 可复用工作流
 
+除发布工作流外，共享仓库还提供 `reusable-changed-areas.yml`：按产品仓库声明的 area 配置比较基线，输出每个 area 是否被改动，用于跳过与本次改动无关的重编译、重打包任务。用法见 [CI 改动裁剪](ci.md)。
+
 `.github/workflows/reusable-release.yml` 设计为产品仓库的薄入口，流程如下：
 
 ```text

@@ -1,0 +1,9 @@
+# Starting point for the shared CI change detection.
+# Replace the paths with the layout of your product: every path that can change
+# a build input belongs to exactly one area.
+areas:
+  app:
+    - "src/**"
+  docs:
+    - "docs/**"
+    - "*.md"
